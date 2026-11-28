@@ -1414,6 +1414,7 @@ function render() {
         g.addEventListener('click', e => {
           e.stopPropagation();
           if (tool.kind === 'erase') return removeItem(si, ii);
+          if (tool.kind === 'beam') return beamTap(si, ii);
           sel = sel && sel.si === si && sel.ii === ii ? null : { si, ii };
           selMark = null;
           render();
@@ -1552,7 +1553,7 @@ function render() {
       };
       const showGhost = e => {
         ghost.innerHTML = '';
-        if (tool.kind === 'erase' || e.target.closest('.item, .mark')) return;
+        if (tool.kind === 'erase' || tool.kind === 'beam' || e.target.closest('.item, .mark')) return;
         if (tool.kind === 'stave') return;
         if (tool.kind === 'mark') {
           const m = { ...tool.sym, ...snap(tool.sym, svgPoint(e)) };
@@ -1575,7 +1576,7 @@ function render() {
       svg.addEventListener('pointerup', e => {
         if (!down) return;
         down = false;
-        if (tool.kind === 'erase' || e.target.closest('.item, .mark')) return;
+        if (tool.kind === 'erase' || tool.kind === 'beam' || e.target.closest('.item, .mark')) return;
         if (tool.kind === 'stave') { sel = selMark = null; return commit(() => tool.apply(stave)); }
         if (tool.kind === 'mark' && (tool.sym.d === 'repStart' || tool.sym.d === 'repEnd')) {
           // repeats at the very start/end of a line use the stave's own start/end barline
@@ -1881,6 +1882,11 @@ function buildPalette() {
   chord.querySelector('svg').setAttribute('viewBox', '-15 50 30 52');
   chord.onclick = () => toggleChord();
   document.getElementById('notes').appendChild(chord);
+  const beam = document.createElement('button');
+  beam.className = 'tool'; beam.id = 'beamTool'; beam.dataset.kind = 'beam'; beam.title = 'Beam (B) – tap the first note, then the last, to join their tails';
+  beam.innerHTML = '<svg viewBox="-15 40 30 52"><ellipse cx="-7" cy="80" rx="4.6" ry="3.4" transform="rotate(-20 -7 80)" fill="currentColor"/><ellipse cx="7" cy="76" rx="4.6" ry="3.4" transform="rotate(-20 7 76)" fill="currentColor"/><line x1="-3" y1="79" x2="-3" y2="52" stroke="currentColor" stroke-width="1.6"/><line x1="11" y1="75" x2="11" y2="48" stroke="currentColor" stroke-width="1.6"/><path d="M-3.8 52 L11.8 48 L11.8 53 L-3.8 57Z" fill="currentColor"/></svg>';
+  beam.onclick = startBeam;
+  document.getElementById('notes').appendChild(beam);
   DURS.forEach((d, i) => make('rest', d, i));
 }
 function setTool(t) {
@@ -1932,6 +1938,29 @@ const askNiente = cur => askChoice('Niente', [
   { q: 'Sign', key: 'sign', options: [{ v: 'o', label: '\u25CB', big: true, sub: 'circle' }, { v: 'ø', label: '\u00F8', big: true, sub: 'slashed circle' }, { v: 'n', label: 'n', big: true, sub: 'letter n' }] },
   { q: 'Direction', key: 'dir', options: [{ v: 'al', label: 'al niente', sub: 'the note fades away to nothing' }, { v: 'dal', label: 'dal niente', sub: 'the note grows out of nothing' }] },
 ], cur).then(r => r && r.sign + ' ' + r.dir);
+// Beam tool: tap the first note and then the last; their tails are joined (a selected note counts as the first tap)
+function startBeam() {
+  if (tool.kind === 'beam') return setTool({ kind: 'note', dur: 'quarter' });
+  const from = sel && state.staves[sel.si]?.items[sel.ii]?.kind === 'note' ? { ...sel } : null;
+  setTool({ kind: 'beam', from });
+  toast(from ? 'Now tap the last note of the beam.' : 'Tap the first note of the beam, then the last.');
+}
+function beamTap(si, ii) {
+  const st = state.staves[si], it = st.items[ii];
+  if (!it || it.kind !== 'note') return toast('Beams join notes: tap a note.');
+  const f = tool.from;
+  if (!f || f.si !== si) { tool.from = { si, ii }; sel = { si, ii }; selMark = null; render(); return toast('Now tap the last note of the beam.'); }
+  if (f.ii === ii) { tool.from = null; sel = null; render(); return toast('Tap the first note of the beam, then the last.'); }
+  const a = Math.min(f.ii, ii), b = Math.max(f.ii, ii), first = st.items[a];
+  const tails = st.items.slice(a, b + 1).filter(x => x.kind === 'note' && durOf(x.dur).flags > 0).length;
+  sel = null; selMark = null;
+  setTool({ kind: 'note', dur: 'quarter' });
+  commit(() => {
+    st.marks = st.marks.filter(m => !(m.d === 'beam' && m.a === first.id));  // a new beam from the same note replaces the old one
+    st.marks.push({ d: 'beam', a: first.id, span: b - a });
+  });
+  toast(tails > 1 ? 'Beamed.' : 'Beamed, but only quavers and shorter have tails to join; change the note lengths to see it.');
+}
 let toastTimer;
 function toast(msg) {
   const t = document.getElementById('toast');
@@ -1990,6 +2019,7 @@ document.addEventListener('keydown', e => {
   if (n >= 1 && n <= DURS.length) setTool({ kind: e.shiftKey ? 'rest' : 'note', dur: DURS[n - 1].id });
   if (e.key === '.') toggleDot();
   if (e.key.toLowerCase() === 'c') toggleChord();
+  if (e.key.toLowerCase() === 'b') startBeam();
   if (e.key.toLowerCase() === 'e') document.getElementById('eraser').click();
   if (e.key.toLowerCase() === 'f') findPlaying();
 });
