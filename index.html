@@ -69,10 +69,16 @@
   svg.stave { display: block; cursor: crosshair; touch-action: pan-x; user-select: none; -webkit-user-select: none; }
   svg.stave.erasing { cursor: not-allowed; }
   svg.stave .item.hot, svg.stave .item.sel { color: var(--accent); }
+  svg.stave .item.hidden { opacity: .22; }
   .add-stave { width: 100%; height: 56px; border: 2px dashed var(--border); border-radius: 12px; background: none;
     color: var(--muted); font: 600 15px Inter, sans-serif; cursor: pointer; }
   .add-stave:hover { border-color: var(--accent); color: var(--accent); }
   .hint { color: var(--muted); font-size: 13px; text-align: center; margin-top: 18px; line-height: 1.8; }
+  .score-title { display: grid; gap: 2px; margin: 4px 0 14px; }
+  .score-title input { border: none; background: none; color: var(--ink); text-align: center; padding: 2px 4px; border-radius: 6px; }
+  .score-title input:hover, .score-title input:focus { background: var(--paper); outline: none; }
+  #scoreTitle { font: 700 26px Georgia, serif; }
+  #scoreComposer { font: italic 15px Georgia, serif; text-align: right; color: var(--muted); }
   .live { background: var(--paper); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 16px; padding: 10px; }
   .live textarea { width: 100%; min-height: 140px; resize: vertical; box-sizing: border-box; border: 1px solid var(--border); border-radius: 8px; padding: 10px;
     background: var(--bg); color: var(--ink); font: 14px/1.6 ui-monospace, Menlo, monospace; tab-size: 2; }
@@ -225,6 +231,7 @@
     .stave-wrap { border: none; break-inside: avoid; }
     .scroller { overflow: visible; }
     svg.stave .mark .box { display: none; }
+    svg.stave .item.hidden { opacity: 0; }
   }
 </style>
 </head>
@@ -271,6 +278,7 @@
     <textarea id="liveCode" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Staves code" placeholder="TR$ 4P4 N1 C4 D4 E4 F4 |"></textarea>
     <div class="status" id="liveStatus"></div>
   </div>
+  <div class="score-title"><input id="scoreTitle" placeholder="Title" aria-label="Title" autocomplete="off"><input id="scoreComposer" placeholder="Composer" aria-label="Composer" autocomplete="off"></div>
   <div id="staves"></div>
   <button class="add-stave" id="addStave">+ Add stave</button>
   <section class="inst" id="inst" hidden aria-label="Instruments">
@@ -423,7 +431,7 @@ function beamed(m, E) {
   const out = [];
   for (let i = a; i <= Math.min(E.stave.items.length - 1, a + (m.span ?? 1)); i++) {
     const it = E.stave.items[i], d = durOf(it.dur);
-    if (it.kind === 'note' && d.flags) out.push({ i, x: E.L.items[i].x, flags: d.flags, steps: pitchesOf(it).map(p => pitchToStep(E.stave.clef, p)) });
+    if (it.kind === 'note' && d.flags) out.push({ i, x: E.L.items[i].x, flags: d.flags, steps: pitchesOf(it).map(p => pitchToStep(E.clefs[i], p)) });
   }
   return out;
 }
@@ -467,8 +475,9 @@ const NATIVE = {
     const R = spanOf(m, E, (m.num || 3) - 1); if (!R) return null;
     const above = R.A.up, y = above ? minOf(R.ns, n => n.top) - 9 : maxOf(R.ns, n => n.bot) + 9, h = above ? 6 : -6;
     const x0 = R.A.x - 9, x1 = R.B.x + 9, mid = (x0 + x1) / 2;
-    el('path', { d: `M${x0} ${y + h} L${x0} ${y} L${mid - 9} ${y} M${mid + 9} ${y} L${x1} ${y} L${x1} ${y + h}`, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }, g);
-    txt(g, mid, y + 5, (m.num || 3) + (m.of ? ':' + m.of : ''), { size: 14 });
+    // hide: neither bracket nor number shown (it still counts); nobr: the number alone
+    if (!m.hide && !m.nobr) el('path', { d: `M${x0} ${y + h} L${x0} ${y} L${mid - 9} ${y} M${mid + 9} ${y} L${x1} ${y} L${x1} ${y + h}`, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }, g);
+    if (!m.hide) txt(g, mid, y + 5, (m.num || 3) + (m.of ? ':' + m.of : ''), { size: 14 });
     return box(x0, y - 8, x1, y + 8);
   } },
   beam: { anchor: 'note', span: 1, draw(g, m, E) {
@@ -541,17 +550,35 @@ const NATIVE = {
     if (v === 'con' || v === 'senza') { txt(g, x, Math.min(yOf(-2), n.top - 8), v === 'con' ? 'con sord.' : 'senza sord.', { size: 13 }); return box(x - 34, y - 26, x + 34, y); }
     return box(x - 8, y - 17, x + 8, y + 1);
   } },
+  trem: { anchor: 'note', span: 1, draw(g, m, E) {
+    // two-note tremolo: beams between the two notes (as many as num)
+    const i = E.idx(m); if (i < 0 || !E.L.items[i + 1]) return null;
+    const a = E.note(i), b = E.note(i + 1), up = a.up, x0 = a.x + 9, x1 = b.x - 9;
+    const ya = (up ? a.top : a.bot) + (up ? 12 : -12), yb = (up ? b.top : b.bot) + (up ? 12 : -12);
+    for (let k = 0; k < (m.num || 3); k++) {
+      const o = k * (up ? 7 : -7);
+      el('path', { d: `M${x0} ${ya + o} L${x1} ${yb + o} L${x1} ${yb + o + 4} L${x0} ${ya + o + 4}Z`, fill: 'currentColor' }, g);
+    }
+    return box(x0, Math.min(ya, yb) - 22, x1, Math.max(ya, yb) + 22);
+  } },
+  clefAt: { anchor: 'note', draw(g, m, E) {
+    // a clef change: a small clef just before the note it starts from
+    const i = E.idx(m), c = CLEFS[m.var]; if (i < 0 || !c) return null;
+    const x = E.note(i).x - 26 - (E.graceRoom.get(m.a) || 0);
+    txt(g, x, yOf(c.at) - (m.var === 'treble' ? 6 : 2), c.glyph, { font: 'Noto Music', size: 36, italic: false, bold: false });
+    return box(x - 10, yOf(-2), x + 10, yOf(9));
+  } },
   grace: { anchor: 'note', draw(g, m, E) {
     // grace notes: small notes just before their note (gp: their pitches, gm: as MIDI), slashed when crushed in (acciaccatura)
     const i = E.idx(m); if (i < 0 || !m.gp?.length) return null;
-    const n = E.note(i), k = 0.62, cnt = m.gp.length, st = E.stave, dur = cnt > 1 ? 'sixteenth' : 'eighth';
+    const n = E.note(i), k = 0.62, cnt = m.gp.length, st = { ...E.stave, clef: E.clefs[i] }, dur = cnt > 1 ? 'sixteenth' : 'eighth';
     let x0 = Infinity, top = Infinity, bot = -Infinity;
     m.gp.forEach((p, j) => {
       const s = pitchToStep(st.clef, p), gx = n.x - 18 - (cnt - 1 - j) * 13, y = yOf(s), letter = ((p % 7) + 7) % 7;
       const gg = el('g', { transform: `translate(${gx} ${y}) scale(${k}) translate(${-gx} ${-y})` }, g);
       drawNote(gg, dur, gx, [s]);
       const alter = m.gm?.[j] != null ? m.gm[j] - (12 * (Math.floor(p / 7) + 1) + SEMIS[letter]) : null;
-      if (alter != null && alter !== keyAlter(st.key || 0, letter)) txt(g, gx - 9, y + 4, alter > 0 ? '\u266F' : alter < 0 ? '\u266D' : '\u266E', { font: 'Noto Music', size: 15, italic: false, bold: false });
+      if (alter != null && alter !== keyAlter(st.key || 0, letter)) txt(g, gx - 9, y + 4, { 2: '\u{1D12A}', 1: '\u266F', 0: '\u266E', '-1': '\u266D', '-2': '\u{1D12B}' }[alter] || '', { font: 'Noto Music', size: 15, italic: false, bold: false });
       const { up, len } = stemOf([s], durOf(dur)), sx = gx + (up ? 6.8 : -6.8) * k, tip = y + (up ? -len : len) * k;
       if (m.var === 'acc' && j === 0) line(g, sx - 5, (y + tip) / 2 + (up ? 4 : -4), sx + 6, (y + tip) / 2 + (up ? -4 : 4), 1.2);
       x0 = Math.min(x0, gx - 10); top = Math.min(top, y - 6, tip); bot = Math.max(bot, y + 6, tip);
@@ -1012,12 +1039,14 @@ function repeatDots(g, x) {
 const gk = t => t.toFixed(6);
 // room a note's grace notes need in front of it
 const graceRoom = st => new Map(st.marks.filter(m => m.d === 'grace' && m.gp?.length).map(m => [m.a, 13 * m.gp.length + 8]));
+// room in front of a note for its grace notes and a clef change
+const frontRoom = st => { const r = graceRoom(st); for (const m of st.marks) if (m.d === 'clefAt') r.set(m.a, (r.get(m.a) || 0) + 26); return r; };
 function barGrid(staves) {
   const bars = [], start = Math.max(...staves.map(st => layout(st, 0).prefixX));
   const repStart = new Set(), repEnd = new Set();
   for (const st of staves) {
     for (const m of st.marks) { if (m.d === 'repStart') repStart.add(m.bar); if (m.d === 'repEnd') repEnd.add(m.bar); }
-    const [n, d] = st.time.split('/').map(Number), cap = n / d, tup = tupletScales(st), room = graceRoom(st);
+    const [n, d] = st.time.split('/').map(Number), cap = n / d, tup = tupletScales(st), room = frontRoom(st);
     let fill = 0, b = 0;
     st.items.forEach((it, i) => {
       const len = it.dur === 'measure' ? cap : itemVal(it) * tup[i];
@@ -1056,7 +1085,7 @@ function layout(stave, minWidth, grid) {
   const repAt = d => new Set(stave.marks.filter(m => m.d === d).map(m => m.bar));
   const repStart = grid ? grid.repStart : repAt('repStart'), repEnd = grid ? grid.repEnd : repAt('repEnd'), tup = tupletScales(stave);
   let origin = x;  // where this bar's music starts
-  const room = graceRoom(stave);
+  const room = frontRoom(stave);
   stave.items.forEach((it, ii) => {
     const g = grid && grid.bars[out.bars.length], at = g && g.x.get(gk(fill));
     if (at != null) x = origin + at;
@@ -1082,6 +1111,12 @@ function layout(stave, minWidth, grid) {
 }
 
 function pitchToStep(clef, p) { return CLEFS[clef].top - p; }
+// the clef in force at each item: the stave's own, then any clef change (a clefAt mark) from its note on
+function clefsOf(st) {
+  const at = new Map((st.marks || []).filter(m => m.d === 'clefAt' && own(CLEFS, m.var)).map(m => [m.a, m.var]));
+  let c = st.clef;
+  return st.items.map(it => (c = at.get(it.id) || c));
+}
 function stepToPitch(clef, s) { return CLEFS[clef].top - s; }
 
 // ---------- Tablature: a stave with the TAB clef shows six guitar strings and fret numbers (standard tuning, string 1 = high E) ----------
@@ -1150,7 +1185,7 @@ function spellMidi(midi, key) {
   return { p: oct * 7 + letter, alter: alter === keyAlter(key, letter) ? null : alter };
 }
 const accidentalSym = alter => { const grp = SYMBOL_GROUPS.find(g => g.name.endsWith('Common accidentals')).items;
-  const [n, u, iw, ih] = grp.find(it => it[0] === (alter > 0 ? 'Sharp' : alter < 0 ? 'Flat' : 'Natural')); return { u, n, iw, ih }; };
+  const [n, u, iw, ih] = grp.find(it => it[0] === { 2: 'Double sharp', 1: 'Sharp', 0: 'Natural', '-1': 'Flat', '-2': 'Double flat' }[alter]); return { u, n, iw, ih }; };
 
 function drawStave(svg, stave, si, L, win) {
   const seen = x => !win || (x >= win.s - 10 && x <= win.e + 10);
@@ -1315,7 +1350,7 @@ function render() {
 
     if (!stave.marks) stave.marks = [];
     // the stave grows taller when notes go above or below it, so high and low notes and their ledger lines are not cut off
-    const steps = isTab(stave) ? [] : stave.items.flatMap(it => it.kind === 'note' ? pitchesOf(it).map(p => pitchToStep(stave.clef, p)) : []);
+    const clefs = clefsOf(stave), steps = isTab(stave) ? [] : stave.items.flatMap((it, i) => it.kind === 'note' ? pitchesOf(it).map(p => pitchToStep(clefs[i], p)) : []);
     const y0 = Math.min(0, Math.floor(yOf(Math.min(0, ...steps)) - 45)), V = { y0, h: Math.max(H, Math.ceil(yOf(Math.max(8, ...steps)) + 45)) - y0 };
     // on a drum stave, the cymbal and hi-hat places take X heads
     const xHeads = isPercStave(stave) ? new Set(Object.values(DRUM_KIT).filter(d => /hat|crash|ride/i.test(d.name)).map(d => pitchToStep(stave.clef, d.p))) : null;
@@ -1325,13 +1360,14 @@ function render() {
     // what the drawn symbols need to know about this stave
     const E = {
       stave, L, barXs: [L.musicStart - 8, ...L.bars, L.width - 10],
+      clefs, graceRoom: graceRoom(stave),
       nextFirst: state.staves[si + 1]?.items.find(it => it.kind === 'note')?.p,
       idx: m => m.a != null ? idOf.get(m.a) ?? -1 : -1,
       note(ii) {
         const it = stave.items[ii], x = L.items[ii].x;
         if (tab && it.kind === 'note') { const ys = tab[ii].map(t => tabY(t.s)); return { x, ys, y: ys[0], up: false, top: Math.min(...ys) - 8, bot: Math.max(...ys) + 8 }; }
         if (it.kind === 'rest') return { x, ys: [yOf(4)], y: yOf(4), top: yOf(1), bot: yOf(7), up: false };
-        const d = durOf(it.dur), steps = pitchesOf(it).map(p => pitchToStep(stave.clef, p)), ys = steps.map(yOf), { up, len } = stemOf(steps, d);
+        const d = durOf(it.dur), steps = pitchesOf(it).map(p => pitchToStep(clefs[ii], p)), ys = steps.map(yOf), { up, len } = stemOf(steps, d);
         return { x, ys, y: ys[0], up, top: Math.min(...ys) - (d.stem && up ? len : 7), bot: Math.max(...ys) + (d.stem && !up ? len : 7) };
       },
     };
@@ -1346,9 +1382,9 @@ function render() {
       drawStave(svg, stave, si, L, win);
 
       stave.items.forEach((it, ii) => {
-        const x = L.items[ii].x, steps = it.kind === 'rest' ? [4] : pitchesOf(it).map(p => pitchToStep(stave.clef, p));
+        const x = L.items[ii].x, steps = it.kind === 'rest' ? [4] : pitchesOf(it).map(p => pitchToStep(clefs[ii], p));
         if (x < win.s || x >= win.e) return;  // on another line
-        const g = el('g', { class: 'item' + (sel && sel.si === si && sel.ii === ii ? ' sel' : ''), 'data-si': si, 'data-ii': ii }, svg);
+        const g = el('g', { class: 'item' + (sel && sel.si === si && sel.ii === ii ? ' sel' : '') + (it.hide ? ' hidden' : ''), 'data-si': si, 'data-ii': ii }, svg);
         if (it.dur === 'measure') drawMeasureRest(g, x, it.count);
         else if (tab && it.kind === 'note') tab[ii].forEach(({ s, f }) => {
           el('rect', { x: x - 8, y: tabY(s) - 6.5, width: 16, height: 13, fill: 'var(--paper)' }, g);
@@ -1483,7 +1519,7 @@ function render() {
       });
 
       // insertion point: after the selected symbol on this stave, else at the end
-      const insAt = sel && sel.si === si ? sel.ii + 1 : stave.items.length;
+      const insAt = sel && sel.si === si ? sel.ii + 1 : stave.items.length, insClef = clefs[insAt - 1] || stave.clef;
       const insX = insAt < stave.items.length ? (L.items[insAt - 1].x + L.items[insAt].x) / 2 : L.tailX;
       const ghost = el('g', { opacity: .4, 'pointer-events': 'none' }, svg);
       const svgPoint = e => { const r = svg.getBoundingClientRect(); return { x: (e.clientX - r.left) * ((win.e - win.s) / r.width) + win.s, y: (e.clientY - r.top) * (V.h / r.height) + V.y0 }; };
@@ -1513,7 +1549,7 @@ function render() {
         drawSymbol(ghost, tool.kind, tool.dur, insX, s, dotted);
         if (tool.kind === 'note') {
           const t = el('text', { x: insX + 16, y: yOf(s) + 4, 'font-size': 12, 'font-family': 'Inter, sans-serif', 'font-weight': 600, fill: 'var(--accent)' }, ghost);
-          t.textContent = pitchName(stepToPitch(stave.clef, s));
+          t.textContent = pitchName(stepToPitch(insClef, s));
         }
       };
       let down = false;
@@ -1562,7 +1598,7 @@ function render() {
             });
           }
           if (it && it.kind === 'note') {
-            const p = stepToPitch(stave.clef, stepAt(e));
+            const p = stepToPitch(clefs[t] || stave.clef, stepAt(e));
             sel = { si, ii: t }; selMark = null;
             return commit(() => {
               const all = pitchesOf(it);
@@ -1577,7 +1613,7 @@ function render() {
         if (dotted && tool.dur !== 'measure') item.dot = true;
         let acc = null;
         if (tool.kind === 'note' && tab) { const n = tabNote(e); if (!n) return; item.p = n.p; item.str = [n.s]; acc = n.acc; }
-        else if (tool.kind === 'note') item.p = stepToPitch(stave.clef, stepAt(e));
+        else if (tool.kind === 'note') item.p = stepToPitch(insClef, stepAt(e));
         reveal = { si, x: insX + itemAdv(item) + 40 };
         commit(() => { stave.items.splice(insAt, 0, item); if (acc) stave.marks.push({ ...acc, a: item.id, pi: 0 }); });
         if (sel && sel.si === si) { sel = { si, ii: insAt }; render(); }
@@ -1585,7 +1621,8 @@ function render() {
 
       const row = document.createElement('div');
       row.className = 'scroller';
-      if (k > 0) row.appendChild(prefixSvg(stave, si, L, clefGs, win.f, V));
+      // a later line starts with the clef in force there
+      if (k > 0) { const i = L.items.findIndex(li => li.x >= win.s); row.appendChild(prefixSvg({ ...stave, clef: clefs[i] || clefs[clefs.length - 1] || stave.clef }, si, L, clefGs, win.f, V)); }
       row.appendChild(svg);
       lineBox(k).appendChild(row);
     });
@@ -1605,6 +1642,7 @@ function render() {
   // a note just added: bring its line into view
   if (reveal) [...document.querySelectorAll(`#staves svg.stave[data-si="${reveal.si}"]`)].find(v => { const b = v.viewBox.baseVal; return reveal.x < b.x + b.width; })?.scrollIntoView({ block: 'nearest' });
   reveal = null;
+  for (const [id, k] of [['scoreTitle', 'title'], ['scoreComposer', 'composer']]) { const box = document.getElementById(id); if (document.activeElement !== box) box.value = state[k] || ''; }
   showTempo();
   document.getElementById('undo').disabled = !past.length;
   document.getElementById('redo').disabled = !future.length;
@@ -1788,7 +1826,7 @@ function toggleDot() {
 function nudge(delta) {
   const it = sel && state.staves[sel.si]?.items[sel.ii];
   if (!it || it.kind === 'rest') return;
-  const st = state.staves[sel.si], s = pitchToStep(st.clef, it.p) - delta;
+  const st = state.staves[sel.si], s = pitchToStep(clefsOf(st)[sel.ii], it.p) - delta;
   if (s < MIN_STEP || s > MAX_STEP) return;
   commit(() => { it.p += delta; if (it.ch) it.ch = it.ch.map(q => q + delta); });
 }
@@ -1962,6 +2000,7 @@ function staveBars(st, spw, level0) {
     const i = at(m), f = m.u && fileOf(m.u), pi = PLAY_IMG[f];
     if (m.d === 'ottava') range(m, 2).forEach(k => shift[k] += OTTAVA[m.var] || 0);
     if (m.d === 'grace' && at(m) >= 0 && m.gm?.length) per[at(m)].grace = m;
+    if (m.d === 'trem' && at(m) >= 0 && per[at(m) + 1]) { per[at(m)].trem = m; per[at(m) + 1].tremTail = true; }  // the second note sounds inside the first
     else if (m.d === 'tie') ties.add(m.a);
     else if (m.d === 'slur') range(m, 1).forEach(k => per[k].len = Math.max(per[k].len, 1.02));
     else if (m.d === 'tuplet') continue;  // see tupletScales
@@ -2022,13 +2061,19 @@ function staveBars(st, spw, level0) {
     const p = per[ii], nominal = it.dur === 'measure' ? cap * (it.count || 4) : itemVal(it), dur = nominal * p.scale * p.hold;
     times.push(t);
     const ev = { ii, t: t - bars[bars.length - 1].t0, adv: dur + p.pause, sounds: [], len: dur * p.len };
-    if (it.kind === 'note') {
+    if (it.kind === 'note' && !p.tremTail) {
       const ps = pitchesOf(it), vol = (level[ii] / 0.65) * 0.5 * p.vol * (p.ghost ? 0.4 : 1) * (muted[ii] ? 0.55 : 1) / Math.sqrt(ps.length);
       const midis = ps.map((q, pi) => { const acc = accs[it.id]?.find(a => a.pi === pi); if (acc && isTab(st)) return midiOf(q, ii, acc.alter); if (acc) carry[q] = acc.alter; return midiOf(q, ii); });
       ev.midis = midis; ev.tie = ties.has(it.id);
       const order = midis.map((m, k) => k).sort((x, y) => midis[x] - midis[y]);
       order.forEach((k, rank) => {
         const s = { midi: midis[k] + (p.harm ? 12 : 0), off: p.arp ? rank * 0.06 : 0, vol: p.harm ? vol * 0.6 : vol, pluck: p.pluck, harm: p.harm, perc, muted: muted[ii], fp: p.fp };
+        if (p.trem && k === 0 && items[ii + 1]?.kind === 'note') {
+          // a two-note tremolo: the two notes take turns, fast, for both their lengths
+          const b = ii + 1, other = midiOf(pitchesOf(items[b])[0], b), sec = (dur + itemVal(items[b]) * per[b].scale) * spw, nn = spw / 2 ** ((p.trem.num || 3) + 2);
+          s.orn = [...Array(Math.max(2, Math.round(sec / nn)))].map((_, j) => ({ midi: j % 2 ? other : midis[0], off: j * nn, len: nn }));
+          s.ornEnd = sec; s.trill = true;
+        }
         if (p.grace && !p.orn && k === 0) {
           // grace notes: crushed in quickly on the beat (acciaccatura), or leaning on the note for half its length (appoggiatura)
           const g = p.grace, nn = g.var === 'acc' ? Math.min(0.07, dur * spw / 4 / g.gm.length) : dur * spw / 2 / g.gm.length;
@@ -2201,7 +2246,7 @@ function startPlayback() {
   if (!AC) return toast('This browser cannot play audio.');
   // tempo from the first metronome mark, else 100 crotchets a minute
   const { beat, bpm } = tempo();
-  const spw = 60 / bpm / beat;
+  let spw = 60 / bpm / beat;
   const ctx = new AC(), out = ctx.createDynamicsCompressor(), master = ctx.createGain();
   master.gain.value = 0.35; master.connect(out); out.connect(ctx.destination);
   player = { ctx, timers: [] };
@@ -2249,11 +2294,18 @@ function startPlayback() {
     player.timers.push(setTimeout(() => document.querySelector(`svg.stave .item[data-si="${si}"][data-ii="${ii}"]`)?.classList.remove('playing'), ms + dur * 1000 - 30));
   };
   const bars = scoreBars(spw), jobs = [];
+  // later metronome marks change the speed from their bar on (scaled the same way if the tempo box was changed)
+  const mm = new Map(), first = state.staves.flatMap(s => s.marks || []).find(m => m.d === 'metronome'), factor = first ? bpm / (first.bpm || bpm) : 1;
+  state.staves.forEach((st, si) => st.marks.forEach(m => { if (m.d === 'metronome' && m.a != null) mm.set(si + ':' + st.items.findIndex(it => it.id === m.a), m); }));
   // sounds are made a moment before they are due: building every note of a long piece at once swamps the audio thread
   const later = (at, run) => jobs.push({ at, run });
   let cursor = t0;
   for (const k of playOrder(bars)) {
     const bar = bars[k];
+    for (const { si, bar: vb } of bar.voices) for (const e of vb.events) {
+      const m = mm.get(si + ':' + e.ii);
+      if (m) spw = 60 / ((m.bpm || 120) * factor) / ((m.unit === 'half' ? 0.5 : 0.25) * (m.dotted ? 1.5 : 1));
+    }
     for (const { si, bar: vb } of bar.voices) for (const e of vb.events) {
       const at = cursor + e.t * spw, len = e.len * spw;
       if (!e.silent) for (const s of e.sounds) {
@@ -2319,7 +2371,7 @@ const LANG = (() => {
     ...Object.fromEntries(['Gt', 'Sw', 'Ch', 'Ped', 'So', 'Orch', 'Ant', 'Echo', 'Pos'].map((c, i) => [c, text('Organ manuals', grp('Organ')[i][0])])),
   };
   // between two notes: (note a) slur (note b); slur(3) reaches three notes on
-  const LINKS = { tie: 'tie', slur: 'slur', GLSW: 'gliss', GLSS: 'gliss', '<<<': 'cresc', '>>>': 'dim' };
+  const LINKS = { tie: 'tie', slur: 'slur', GLSW: 'gliss', GLSS: 'gliss', '<<<': 'cresc', '>>>': 'dim', TREM: 'trem' };
   const BARS = { '[||:': nat('repStart'), ':||]': nat('repEnd'), '%': nat('simile1'), '%%': nat('simile2'), '%%%': nat('simile3'), SEG: nat('segno'), COD: nat('coda'), DIRC: nat('direct'),
     '||': named(LINES, 'Double bar line'), '|]': named(LINES, 'Bold double bar line'), 'D|': named(LINES, 'Dotted bar line'),
     ...Object.fromEntries(Object.entries(DIRS).map(([c, t]) => [c, nat('dir', { text: t })])) };
@@ -2369,7 +2421,11 @@ const LANG = (() => {
   function read(textIn) {
     const staves = [];
     let id = 0;
+    let title, composer;
     textIn.split(/\r?\n/).forEach((line, ln) => {
+      // TITLE: and BY: lines name the piece and its composer
+      const head = line.match(/^\s*(TITLE|BY):\s*(.*?)\s*$/u);
+      if (head) { if (head[1] === 'TITLE') title = head[2]; else composer = head[2]; return; }
       const toks = line.replace(/(^|\s)\/\/.*$/, '').trim().split(/\s+/).filter(Boolean);
       if (!toks.length) return;
       const st = { ...newStave(), items: [], marks: [] }, fail = t => { throw new Error(`line ${ln + 1}: "${t}" is not a code I know`); };
@@ -2419,8 +2475,9 @@ const LANG = (() => {
           }
           else if ((m = t.match(/^MM\((N[12])(\.?)\)=(\d{2,3})$/))) pending.push(nat('metronome', { unit: m[1] === 'N2' ? 'half' : 'quarter', ...(m[2] ? { dotted: true } : {}), bpm: Math.max(10, Math.min(400, +m[3])) }));
           else if (own(SOLO, t)) pending.push(SOLO[t]);
+          else if ((m = t.match(/^CL\((TR|AL|TN|BS)\)$/u))) pending.push(nat('clefAt', { var: BASE_CLEFS[m[1] + '$'] }));
           else if ((m = t.match(/^(GR|AP)\(([^)]+)\)$/u))) { const g = readGrace(m[1], m[2], st.key || 0); if (!g) fail(t); pending.push(g); }
-          else if ((m = t.match(/^(tie|slur|GLSW|GLSS|<<<|>>>)(?:\((\d{1,2})\))?$/))) {
+          else if ((m = t.match(/^(tie|slur|GLSW|GLSS|<<<|>>>|TREM)(?:\((\d{1,2})\))?$/))) {
             if (!last) fail(t);
             st.marks.push({ ...nat(LINKS[m[1]], m[1] === 'GLSS' ? { var: 'straight' } : {}), a: last.id, ...(m[2] ? { span: +m[2] } : {}) });
           }
@@ -2459,12 +2516,13 @@ const LANG = (() => {
       }
     });
     if (!staves.length) throw new Error('There is no music in this file.');
-    return { staves };
+    return { ...(title ? { title } : {}), ...(composer ? { composer } : {}), staves };
   }
 
   // ----- score -> text -----
   function write(score) {
-    return score.staves.map((st, si) => {
+    const head = (score.title ? `TITLE: ${score.title}\n` : '') + (score.composer ? `BY: ${score.composer}\n` : '');
+    return head + score.staves.map((st, si) => {
       const out = [], n = st.items.length, L = layout(st, 0), barXs = [L.musicStart - 8, ...L.bars, L.width - 10];
       const posOfBar = k => k >= barXs.length - 1 ? n : st.items.filter((_, i) => L.items[i].x < barXs[k]).length;
       const at = () => Array.from({ length: n + 1 }, () => []);
@@ -2494,6 +2552,7 @@ const LANG = (() => {
           const w = m.d === 'gliss' ? (m.var === 'straight' ? 'GLSS' : 'GLSW') : Object.keys(LINKS).find(k => LINKS[k] === m.d);
           links[i].push(w + (m.span != null && m.span !== NATIVE[m.d].span ? `(${m.span})` : ''));
         } else if (m.d === 'grace' && m.gp?.length) before[i].push(writeGrace(m, st.key || 0));
+        else if (m.d === 'clefAt') before[i].push(`CL(${Object.keys(BASE_CLEFS).find(c => BASE_CLEFS[c] === m.var).slice(0, 2)})`);
         else if (m.d === 'metronome') before[i].push(`MM(N${m.unit === 'half' ? 2 : 1}${m.dotted ? '.' : ''})=${m.bpm || 120}`);
         else if ((c = codeOf(MODS, m))) mods[i].push({ c, pi: ACCS.has(c) ? m.pi || 0 : 0 });
         else if ((c = codeOf(SOLO, m))) before[i].push(c);
@@ -2525,7 +2584,7 @@ const LANG = (() => {
 const FORMATS = {
   json: {
     ext: 'json', mime: 'application/json',
-    write: st => JSON.stringify({ app: 'THE-Staves', version: 1, staves: st.staves }, null, 2),
+    write: st => JSON.stringify({ app: 'THE-Staves', version: 1, title: st.title, composer: st.composer, staves: st.staves }, null, 2),
     read: text => JSON.parse(text),
   },
   staves: { ext: 'staves', mime: 'text/plain', write: st => LANG.write(st), read: text => LANG.read(text) },
@@ -2541,7 +2600,7 @@ function cleanMark(m) {
   const o = {};
   if (own(NATIVE, m.d)) o.d = m.d;
   else if (typeof m.u === 'string' && IMG_PATH.test(m.u)) { o.u = m.u; o.iw = num(m.iw, 1, 1e5, 100); o.ih = num(m.ih, 1, 1e5, 100); }
-  else if (typeof m.t === 'string') o.t = m.t.slice(0, 20);
+  else if (typeof m.t === 'string') o.t = m.t.slice(0, 60);
   else return null;
   const ints = { a: [0, 1e9], pi: [0, 20], span: [0, 64], bar: [0, 999], num: [1, 32], of: [1, 64], bpm: [10, 400] };
   for (const k in ints) if (m[k] != null) { const v = int(m[k], ...ints[k], undefined); if (v !== undefined) o[k] = v; }
@@ -2549,12 +2608,13 @@ function cleanMark(m) {
   for (const [k, max] of [['n', 80], ['var', 12], ['text', 40]]) if (m[k] != null) o[k] = str(m[k], max);
   for (const k of ['gp', 'gm']) if (Array.isArray(m[k])) o[k] = m[k].slice(0, 8).map(v => int(v, -10, 127, 0));  // grace note pitches
   if (m.unit === 'half' || m.unit === 'quarter') o.unit = m.unit;
-  for (const k of ['dotted', 'closed']) if (typeof m[k] === 'boolean') o[k] = m[k];
+  for (const k of ['dotted', 'closed', 'hide', 'nobr']) if (typeof m[k] === 'boolean') o[k] = m[k];
   return o;
 }
 function cleanScore(data) {
   if (!data || !Array.isArray(data.staves) || !data.staves.length) throw new Error('No staves in this file.');
-  return { staves: data.staves.slice(0, 200).map(st => {
+  return { ...(typeof data.title === 'string' && data.title ? { title: data.title.slice(0, 120) } : {}),
+    ...(typeof data.composer === 'string' && data.composer ? { composer: data.composer.slice(0, 120) } : {}), staves: data.staves.slice(0, 200).map(st => {
     if (!st || typeof st !== 'object') st = {};
     const items = (Array.isArray(st.items) ? st.items : []).slice(0, 5000).filter(it => it && (it.kind === 'note' || it.kind === 'rest') && durOf(it.dur))
       .map(it => {
@@ -2566,6 +2626,7 @@ function cleanScore(data) {
           if (ch.length) o.ch = st.lines === 6 ? ch : [...new Set(ch)];  // tab keeps unisons on different strings
         }
         if (it.dot === true && it.dur !== 'measure') o.dot = true;
+        if (it.hide === true) o.hide = true;  // drawn faintly in the editor, not at all when printed; still played
         if (it.dur === 'measure') o.count = int(it.count, 1, 999, 4);
         if (it.kind === 'note' && Array.isArray(it.str)) o.str = it.str.slice(0, 13).map(v => int(v, 0, 10, 0));
         return o;
@@ -2640,7 +2701,7 @@ function readMusicXML(text) {
   const kids = (n, tag) => n ? [...n.children].filter(c => c.nodeName === tag) : [];
   const kid = (n, tag) => n && [...n.children].find(c => c.nodeName === tag);
   const val = (n, ...path) => { for (const t of path) n = kid(n, t); return n ? n.textContent.trim() : null; };
-  const staves = [], score = { marks: [], first: null, tempo: null, final: false }, skipped = { grace: 0 };
+  const staves = [], score = { marks: [], final: false, pendTempo: null }, skipped = { grace: 0 };
   let notes = 0;
   kids(root, 'part').forEach(part => {
     const measures = kids(part, 'measure');
@@ -2672,7 +2733,8 @@ function readMusicXML(text) {
     // second pass: the notes, one track per staff and voice
     const staffs = {}, tracks = new Map(), pendDyn = {}, wedges = {};
     let key = null, time = null, timeSym = null, nStaves = 1;
-    const staffOf = n => staffs[n] || (staffs[n] = { cur: { clef: 'treble', clefVar: null }, votes: {}, tab: false, tuning: null, perc: false });
+    const staffOf = n => staffs[n] || (staffs[n] = { cur: { clef: 'treble', clefVar: null }, first: null, tab: false, tuning: null, perc: false });
+    const pedals = {}, pendText = {};  // staff -> pedal waiting for its notes; words waiting for the next note
     const ottavas = {};  // staff -> the 8va/8vb line in force: { k octaves, v sign, starts: track -> first item, ends }
     const track = (staff, voice) => {
       const k = staff + ':' + voice;
@@ -2701,8 +2763,17 @@ function readMusicXML(text) {
       delete ottavas[staff];
     };
     const closeTuplet = t => {
-      if (t.tup && t.made.length > t.tup.i) t.marks.push({ d: 'tuplet', num: t.tup.num, ...(t.tup.of ? { of: t.tup.of } : {}), a: t.made[t.tup.i].item.id, span: t.made.length - 1 - t.tup.i });
+      if (t.tup && t.made.length > t.tup.i) t.marks.push({ d: 'tuplet', num: t.tup.num, ...(t.tup.of ? { of: t.tup.of } : {}), ...(t.tup.hide ? { hide: true } : t.tup.nobr ? { nobr: true } : {}), a: t.made[t.tup.i].item.id, span: t.made.length - 1 - t.tup.i });
       t.tup = null;
+    };
+    // a pedal: a bracket line under its notes, or Ped. and its release
+    const closePedal = staff => {
+      const g = pedals[staff];
+      delete pedals[staff];
+      if (!g?.t) return;
+      const end = g.t.made.length - 1;
+      if (g.line) g.t.marks.push({ d: 'pedline', a: g.t.made[g.i].item.id, span: Math.max(1, end - g.i) });
+      else g.t.marks.push({ d: 'ped', a: g.t.made[g.i].item.id }, { d: 'ped', var: 'up', a: g.t.made[end].item.id });
     };
     measures.forEach((meas, mi) => {
       let cur = 0;
@@ -2732,7 +2803,7 @@ function readMusicXML(text) {
             else if (sign === 'C') k.clef = line === 4 ? 'tenor' : 'alto';
             else if (sign === 'percussion') { s.perc = true; k.clefVar = 'neutral'; }
             else if (sign === 'TAB') s.tab = true;
-            s.cur = k;  // a stave has one clef, so it gets the one most of its notes are written in (pitches are kept whatever it is)
+            s.cur = k; s.first = s.first || k;  // the stave starts in the first; later ones are clef changes on the notes after them
           }
           for (const sd of kids(ch, 'staff-details')) {
             const s = staffOf(+sd.getAttribute('number') || 1), tun = kids(sd, 'staff-tuning');
@@ -2744,6 +2815,7 @@ function readMusicXML(text) {
         else if (name === 'forward') cur += +val(ch, 'duration') || 0;
         else if (name === 'direction') {
           const staff = +val(ch, 'staff') || 1;
+          let tempoHere = null;
           for (const dt of kids(ch, 'direction-type')) {
             for (const dy of kids(dt, 'dynamics')) for (const e of dy.children) { const s = XML_DYN[e.nodeName] && libSym('Dynamics', XML_DYN[e.nodeName]); if (s) (pendDyn[staff] = pendDyn[staff] || []).push(s); }
             const w = kid(dt, 'wedge'), type = w?.getAttribute('type');
@@ -2756,14 +2828,25 @@ function readMusicXML(text) {
             } else if (os && ot === 'stop') closeOttava(staff);
             if (kid(dt, 'segno')) score.marks.push({ d: 'segno', bar: mi });
             if (kid(dt, 'coda')) score.marks.push({ d: 'coda', bar: mi });
-            const words = val(dt, 'words');
+            const pd = kid(dt, 'pedal'), pt = pd?.getAttribute('type');
+            if (pd && (pt === 'stop' || pt === 'change')) closePedal(staff);
+            if (pd && (pt === 'start' || pt === 'change')) pedals[staff] = { open: true, line: pd.getAttribute('line') !== 'no' };
+            const words = kids(dt, 'words').map(w => w.textContent).join('').trim() || null;  // all its pieces of text
             const dir = words && ['D.C. al Fine', 'D.C. al Coda', 'D.S. al Fine', 'D.S. al Coda', 'D.C.', 'D.S.', 'Fine', 'To Coda'].find(d => words.replace(/\s+/g, ' ').toLowerCase().startsWith(d.toLowerCase()));
             if (dir) score.marks.push({ d: 'dir', text: dir, bar: mi });
+            else if (words) {
+              // text (Allegretto, cresc., poco rit. ...) goes on the next note; a dynamic written in the music font becomes the dynamic itself
+              const music = /^[\uE520-\uE52F]+$/u.test(words) && [...words].map(c => 'pmfrszn'[c.codePointAt(0) - 0xE520] || '').join('');
+              const dyn = music && XML_DYN[music] && libSym('Dynamics', XML_DYN[music]);
+              if (dyn) (pendDyn[staff] = pendDyn[staff] || []).push(dyn);
+              else if (!music) (pendText[staff] = pendText[staff] || []).push(words.replace(/\s+/g, ' ').trim().slice(0, 60));
+            }
             const mm = kid(dt, 'metronome');
-            if (mm && score.tempo == null && +val(mm, 'per-minute') > 0) score.tempo = { bpm: +val(mm, 'per-minute'), unit: { half: 'half' }[val(mm, 'beat-unit')] || 'quarter', dotted: !!kid(mm, 'beat-unit-dot') };
+            if (mm && +val(mm, 'per-minute') > 0) tempoHere = { bpm: +val(mm, 'per-minute'), unit: { half: 'half' }[val(mm, 'beat-unit')] || 'quarter', dotted: !!kid(mm, 'beat-unit-dot') };
           }
           const snd = kid(ch, 'sound');
-          if (snd && score.tempo == null && +snd.getAttribute('tempo') > 0) score.tempo = { bpm: +snd.getAttribute('tempo'), unit: 'quarter' };
+          if (!tempoHere && snd && +snd.getAttribute('tempo') > 0) tempoHere = { bpm: +snd.getAttribute('tempo'), unit: 'quarter' };
+          if (tempoHere) score.pendTempo = tempoHere;  // every tempo change, on the next note
         } else if (name === 'barline') {
           const loc = ch.getAttribute('location') || 'right', rep = kid(ch, 'repeat')?.getAttribute('direction');
           if (rep === 'forward') score.marks.push({ d: 'repStart', bar: mi });
@@ -2790,7 +2873,6 @@ function readMusicXML(text) {
             p = oct * 7 + letter; want = 12 * (oct + 1) + SEMIS[letter] + Math.round(+val(pitch, 'alter') || 0);
             if (ottavas[staff]) { p -= 7 * ottavas[staff].k; want -= 12 * ottavas[staff].k; }
           } else if (unp) p = (+val(unp, 'display-octave') || 4) * 7 + Math.max(0, 'CDEFGAB'.indexOf(val(unp, 'display-step')));
-          if (!rest && p != null && !s.perc && !s.tab) { const ck = s.cur.clef + ':' + (s.cur.clefVar || ''); s.votes[ck] = (s.votes[ck] || 0) + 1; }
           const gr = kid(ch, 'grace');
           if (gr) {  // grace notes wait for the note they lead into
             if (p != null && !chord && !s.perc && !s.tab) (t.graces = t.graces || []).push({ p, want, slash: gr.getAttribute('slash') === 'yes' });
@@ -2833,10 +2915,25 @@ function readMusicXML(text) {
           const x = t.made[startIdx];
           t.last = t.made[t.made.length - 1];
           if (x.item.kind === 'note') notes++;
-          if (!score.first && x.item.kind === 'note') score.first = { t, id: x.item.id };
           // things that hang on this note: ties, slurs, tuplets, articulations, dynamics and hairpins waiting for it
           if (kids(ch, 'tie').some(e => e.getAttribute('type') === 'start') && x.item.kind === 'note') t.marks.push({ d: 'tie', a: t.last.item.id });
-          const nots = kid(ch, 'notations');
+          const nots = kid(ch, 'notations'), orn = kid(nots, 'ornaments');
+          if (val(ch, 'notehead') === 'none') for (let q = startIdx; q < t.made.length; q++) t.made[q].item.hide = true;  // an invisible note: still played
+          for (const bm of kids(ch, 'beam')) if ((bm.getAttribute('number') || '1') === '1') {
+            const v = bm.textContent.trim();
+            if (v === 'begin') t.beam = startIdx;
+            else if (v === 'end' && t.beam != null) { const span = t.made.length - 1 - t.beam; if (span > 0) t.marks.push({ d: 'beam', a: t.made[t.beam].item.id, span }); t.beam = null; }
+          }
+          for (const tr of kids(orn, 'tremolo')) {
+            const ty = tr.getAttribute('type');
+            if (ty === 'start') t.trem = { i: startIdx, num: Math.min(5, +tr.textContent || 3) };
+            else if (ty === 'stop' && t.trem) { t.marks.push({ d: 'trem', a: t.made[t.trem.i].item.id, span: 1, num: t.trem.num }); t.trem = null; }
+          }
+          if (x.item.kind === 'note' && !s.perc && !s.tab) {
+            const c = s.cur.clef, was = t.clef || (s.first || s.cur).clef;
+            if (c !== was) t.marks.push({ d: 'clefAt', a: x.item.id, var: c });
+            t.clef = c;
+          }
           for (const sl of kids(nots, 'slur')) {
             const n = sl.getAttribute('number') || '1';
             if (sl.getAttribute('type') === 'start') t.slurs[n] = startIdx;
@@ -2850,7 +2947,8 @@ function readMusicXML(text) {
             const tu = kids(nots, 'tuplet'), num = Math.min(32, +val(tm, 'actual-notes') || 3), nn = Math.min(64, +val(tm, 'normal-notes') || 2);
             const of = nn === 2 ** Math.floor(Math.log2(num - 0.5)) ? null : nn;  // the usual 3:2, 5:4 ... need no second number
             if (t.tup && (tu.some(e => e.getAttribute('type') === 'start') || t.tup.num !== num || t.tup.of !== of)) closeTuplet(t);
-            if (!t.tup) t.tup = { i: startIdx, num, of, need: num * itemVal(x.item), got: 0 };
+            const st0 = tu.find(e => e.getAttribute('type') === 'start');  // no tuplet sign in the file: the tuplet is not shown
+            if (!t.tup) t.tup = { i: startIdx, num, of, need: num * itemVal(x.item), got: 0, hide: !st0 || st0.getAttribute('show-number') === 'none', nobr: st0?.getAttribute('bracket') === 'no' };
             t.tup.got += itemVal(x.item);
             if (tu.some(e => e.getAttribute('type') === 'stop') || t.tup.got >= t.tup.need - 1e-9) closeTuplet(t);
           }
@@ -2863,19 +2961,26 @@ function readMusicXML(text) {
             if (t.graces?.length) { t.marks.push({ d: 'grace', a: x.item.id, gp: t.graces.map(g => g.p), gm: t.graces.map(g => g.want), var: t.graces.some(g => g.slash) ? 'acc' : 'app' }); t.graces = []; }
             delete pendDyn[staff];
             if (wedges[staff]?.open) { wedges[staff] = { ...wedges[staff], open: false, t, i: startIdx }; }
+            if (pedals[staff]?.open) pedals[staff] = { ...pedals[staff], open: false, t, i: startIdx };
+            for (const w of pendText[staff] || []) t.marks.push({ t: w, n: w, a: x.item.id });
+            delete pendText[staff];
+            if (kid(nots, 'arpeggiate')) t.marks.push({ d: 'arpeggio', a: x.item.id });
+            if (kid(orn, 'trill-mark')) { const tr = libSym('Ornaments', 'Trill'); if (tr) t.marks.push({ ...tr, a: x.item.id }); }
+            if (score.pendTempo) { const tp = score.pendTempo; t.marks.push({ d: 'metronome', a: x.item.id, bpm: Math.round(Math.max(10, Math.min(400, tp.bpm))), unit: tp.unit, ...(tp.dotted ? { dotted: true } : {}) }); score.pendTempo = null; }
           }
         }
       }
     });
     Object.keys(ottavas).forEach(closeOttava);
+    Object.keys(pedals).forEach(closePedal);
     // every voice runs to the end of the piece, then the voices become staves (staff by staff, voice by voice)
     const order = [...tracks.values()].sort((a, b) => a.staff - b.staff || String(a.voice).localeCompare(String(b.voice), undefined, { numeric: true }));
     const first = staves.length;
     for (const t of order) {
       closeTuplet(t);
       fill(t, total - t.at);
-      const s = staffOf(t.staff), [clef, clefVar] = (Object.entries(s.votes).sort((a, b) => b[1] - a[1])[0]?.[0] || s.cur.clef + ':' + (s.cur.clefVar || '')).split(':');
-      s.clef = clef; s.clefVar = s.perc ? 'neutral' : clefVar || null;
+      const s = staffOf(t.staff), c0 = s.first || s.cur;
+      s.clef = c0.clef; s.clefVar = s.perc ? 'neutral' : c0.clefVar || null;
       const st = { clef: s.clef, key: s.perc || s.tab ? 0 : key || 0, time: time || '4/4', timeSym, startRepeat: false, end: 'single', items: [], marks: [...t.marks] };
       if (s.clefVar) st.marks.push({ d: 'clef', var: s.clefVar });
       if (s.tab) {
@@ -2884,7 +2989,6 @@ function readMusicXML(text) {
         st.marks.push({ u, n, iw, ih, x: 40 });
       }
       placeItems(st, 0, t.made);
-      t.stave = st;
       staves.push(st);
     }
     // a part's staves are joined by a brace when it has several staves (a piano), the parts by brackets
@@ -2895,9 +2999,10 @@ function readMusicXML(text) {
   // repeats, endings, segno/coda and D.C./D.S. belong to the whole score: they go on the top stave
   staves[0].marks.push(...score.marks);
   if (score.final) staves.forEach(st => st.end = 'final');
-  if (score.tempo && score.first) score.first.t.stave.marks.push({ d: 'metronome', a: score.first.id, bpm: Math.round(Math.max(10, Math.min(400, score.tempo.bpm))), unit: score.tempo.unit, ...(score.tempo.dotted ? { dotted: true } : {}) });
   const big = staves.some(st => st.items.length > 5000);
-  return { score: { staves }, notes, skipped, big };
+  // the piece's title and composer
+  const title = val(kid(root, 'work'), 'work-title') || val(root, 'movement-title'), composer = [...kid(root, 'identification')?.children || []].find(c => c.nodeName === 'creator' && c.getAttribute('type') === 'composer')?.textContent.trim();
+  return { score: { ...(title ? { title } : {}), ...(composer ? { composer } : {}), staves }, notes, skipped, big };
 }
 async function openMusicXML(file, zipped) {
   const text = zipped ? await mxlScore(await file.arrayBuffer()) : xmlText(new Uint8Array(await file.arrayBuffer()));
@@ -2937,6 +3042,12 @@ document.getElementById('fileInput').onchange = e => { openScore(e.target.files[
 addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
 addEventListener('drop', e => { if (e.dataTransfer?.files.length) { e.preventDefault(); openScore(e.dataTransfer.files[0]); } });
 document.getElementById('play').onclick = startPlayback;
+// the piece's title and composer, above the staves
+for (const [id, k] of [['scoreTitle', 'title'], ['scoreComposer', 'composer']]) {
+  const box = document.getElementById(id);
+  box.onchange = () => commit(() => { const v = box.value.trim(); if (v) state[k] = v.slice(0, 120); else delete state[k]; });
+  box.onkeydown = e => { if (e.key === 'Enter') box.blur(); };
+}
 // bring the note being played into view, in the middle of the screen
 function findPlaying() {
   if (!player) return toast('Press Play first.');
@@ -3185,7 +3296,7 @@ function makeItem(st, notes, dur, dot) {
 function setAccidental(st, it, pi, midi) {
   const p = pitchesOf(it)[pi], letter = ((p % 7) + 7) % 7, alter = midi - (12 * (Math.floor(p / 7) + 1) + SEMIS[letter]);
   st.marks = st.marks.filter(m => !(m.a === it.id && (m.pi || 0) === pi && m.u && fileOf(m.u) in ACCIDENTAL));
-  if (Math.abs(alter) <= 1) st.marks.push({ ...accidentalSym(alter), a: it.id, pi });
+  if (Math.abs(alter) <= 2) st.marks.push({ ...accidentalSym(alter), a: it.id, pi });
 }
 function placeItems(st, at, made) {
   const before = writtenMidis(st), goal = new Map(st.items.map((it, i) => [it.id, before[i]]));
