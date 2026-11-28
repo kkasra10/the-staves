@@ -596,7 +596,7 @@ const NATIVE = {
       const gg = el('g', { transform: `translate(${gx} ${y}) scale(${k}) translate(${-gx} ${-y})` }, g);
       drawNote(gg, dur, gx, [s]);
       const alter = m.gm?.[j] != null ? m.gm[j] - (12 * (Math.floor(p / 7) + 1) + SEMIS[letter]) : null;
-      if (alter != null && alter !== keyAlter(st.key || 0, letter)) txt(g, gx - 9, y + 4, { 2: '\u{1D12A}', 1: '\u266F', 0: '\u266E', '-1': '\u266D', '-2': '\u{1D12B}' }[alter] || '', { font: 'Noto Music', size: 15, italic: false, bold: false });
+      if (alter != null && alter !== keyAlterOf(st, letter)) txt(g, gx - 9, y + 4, { 2: '\u{1D12A}', 1: '\u266F', 0: '\u266E', '-1': '\u266D', '-2': '\u{1D12B}' }[alter] || '', { font: 'Noto Music', size: 15, italic: false, bold: false });
       const { up, len } = stemOf([s], durOf(dur)), sx = gx + (up ? 6.8 : -6.8) * k, tip = y + (up ? -len : len) * k;
       if (m.var === 'acc' && j === 0) line(g, sx - 5, (y + tip) / 2 + (up ? 4 : -4), sx + 6, (y + tip) / 2 + (up ? -4 : 4), 1.2);
       x0 = Math.min(x0, gx - 10); top = Math.min(top, y - 6, tip); bot = Math.max(bot, y + 6, tip);
@@ -1096,6 +1096,8 @@ function layout(stave, minWidth, grid) {
   out.showTime = !prev || prev.time !== stave.time || prev.timeSym !== stave.timeSym;
   out.keyX = x - 2;
   if (stave.key) x += Math.abs(stave.key) * 10 + 8;
+  if (stave.keyAcc?.length) x += stave.keyAcc.length * 12 + (stave.key ? 0 : 8);
+  out.keyAccX = x - 4 - (stave.keyAcc?.length || 0) * 12;
   out.timeX = x + 16;
   if (out.showTime) x += 34;
   if (stave.startRepeat) { out.startX = x; x += 20; }
@@ -1170,6 +1172,10 @@ function parseTuning(text) {
 const tabY = s => yOf(0) + (s - 1) * 2 * STEP;
 const isTab = st => st.lines === 6;
 // sounding MIDI numbers of every note as written (key signature, accidentals to the end of the bar)
+// the alteration a stave's key gives a letter: an accidental put in its key signature, else the Key dropdown's
+const keyAlterOf = (st, letter) => { const k = (st.keyAcc || []).find(k => k.l === letter); return k ? k.a : keyAlter(st.key || 0, letter); };
+const KEY_GLYPH = { 2: '\u{1D12A}', 1: '\u266F', 0: '\u266E', '-1': '\u266D', '-2': '\u{1D12B}' };
+const PLAIN_ACC = /^Music-(sharp|flat|natural|doubleflat|doublesharp3)\.svg$/;
 function writtenMidis(st) {
   const [n, d] = st.time.split('/').map(Number), cap = n / d, accs = {};
   for (const m of st.marks || []) if (m.u && fileOf(m.u) in ACCIDENTAL) (accs[m.a] = accs[m.a] || []).push({ pi: m.pi || 0, alter: ACCIDENTAL[fileOf(m.u)] });
@@ -1181,7 +1187,7 @@ function writtenMidis(st) {
       const letter = ((p % 7) + 7) % 7, acc = accs[it.id]?.find(a => a.pi === pi);
       if (acc && tab) return 12 * (Math.floor(p / 7) + 1) + SEMIS[letter] + acc.alter;  // a tab fret is exact: its accidental is its own and never carries
       if (acc) carry[p] = acc.alter;
-      return 12 * (Math.floor(p / 7) + 1) + SEMIS[letter] + (p in carry ? carry[p] : keyAlter(st.key || 0, letter));
+      return 12 * (Math.floor(p / 7) + 1) + SEMIS[letter] + (p in carry ? carry[p] : keyAlterOf(st, letter));
     });
     fill += it.dur === 'measure' ? cap : itemVal(it) * tup[ii];
     if (fill >= cap - 1e-9) { fill = 0; carry = {}; }
@@ -1239,6 +1245,12 @@ function drawStave(svg, stave, si, L, win) {
     const t = el('text', { x: L.keyX + i * 10, y: yOf(steps[i]) + (ks > 0 ? 7 : 3), 'font-family': 'Noto Music', 'font-size': 32, fill: 'currentColor' }, svg);
     t.textContent = ks > 0 ? '\u266F' : '\u266D';
   }
+  // accidentals put in the key signature by hand, after the Key dropdown's, each at the line or space it was put on
+  if (!isTab(stave)) (stave.keyAcc || []).forEach((k, i) => {
+    const x = L.keyAccX + i * 12;
+    if (!k.u) { const t = el('text', { x, y: yOf(k.s) + (k.a > 0 ? 7 : 3), 'font-family': 'Noto Music', 'font-size': 32, fill: 'currentColor' }, svg); t.textContent = KEY_GLYPH[k.a]; }
+    else el('image', { href: imgUrl(k.u), x: x - 1, y: yOf(k.s) - 13, width: 12, height: 22, preserveAspectRatio: 'xMidYMid meet' }, svg);
+  });
   // time signature fills the lines there are: a tab stave may be taller or shorter than five lines
   const tT = isTab(stave) ? T : yOf(0), tH = isTab(stave) ? B - T : 8 * STEP, k = tH / (8 * STEP);
   if (L.showTime && stave.timeSym) {
@@ -1467,6 +1479,17 @@ function render() {
         });
         toast(had && had.var === c ? 'Clef change removed.' : `${CLEFS[c].name} clef after this note.`);
       };
+      // an accidental put after the clef, on the line or space of a note: that letter is altered in every octave for the whole stave.
+      // The same accidental on the same letter again takes it away.
+      const keyAccTap = step => {
+        const sym = tool.sym, a = ACCIDENTAL[fileOf(sym.u)], letter = ((stepToPitch(stave.clef, step) % 7) + 7) % 7, had = (stave.keyAcc || []).find(k => k.l === letter);
+        commit(() => {
+          const rest = (stave.keyAcc || []).filter(k => k !== had);
+          stave.keyAcc = had && had.a === a ? rest : [...rest, { l: letter, a, s: step, ...(PLAIN_ACC.test(fileOf(sym.u)) ? {} : { u: sym.u }) }];
+          if (!stave.keyAcc.length) delete stave.keyAcc;
+        });
+        toast(had && had.a === a ? `${'CDEFGAB'[letter]} taken out of the key signature.` : `Every ${'CDEFGAB'[letter]} on this stave is now ${sym.n.toLowerCase()} (until an accidental in a bar says otherwise).`);
+      };
       const nearestNote = p => {
         let best = -1, bd = 70;
         L.items.forEach((li, ii) => { const d = Math.abs(li.x - p.x); if (d < bd) { bd = d; best = ii; } });
@@ -1588,6 +1611,10 @@ function render() {
         ghost.innerHTML = '';
         if (tool.kind === 'erase' || tool.kind === 'beam' || e.target.closest('.item, .mark')) return;
         if (tool.kind === 'stave') return;
+        if (tool.kind === 'mark' && tool.sym.u && fileOf(tool.sym.u) in ACCIDENTAL && !isTab(stave) && !isPercStave(stave) && svgPoint(e).x < L.musicStart) {
+          const st = stepAt(e), a = ACCIDENTAL[fileOf(tool.sym.u)], x = L.keyAccX + (stave.keyAcc?.length || 0) * 12;
+          return PLAIN_ACC.test(fileOf(tool.sym.u)) ? txt(ghost, x + 5, yOf(st) + (a > 0 ? 7 : 3), KEY_GLYPH[a], { font: 'Noto Music', size: 32, italic: false, bold: false }) : el('image', { href: imgUrl(tool.sym.u), x, y: yOf(st) - 13, width: 12, height: 22 }, ghost);
+        }
         if (tool.kind === 'mark' && isClefMark(tool.sym) && stave.items.length) {
           // a clef over a later note previews as the small clef change it will make there
           const p = svgPoint(e), at = nearestNote(p), c = CLEF_OF[tool.sym.n] || (tool.sym.var ? { G: 'treble', F: 'bass' }[tool.sym.var[0]] : null);
@@ -1622,6 +1649,7 @@ function render() {
           if (tool.sym.d === 'repStart' && bar === 0) return commit(() => stave.startRepeat = true);
           if (tool.sym.d === 'repEnd' && bar === E.barXs.length - 1) return commit(() => stave.end = 'repeat');
         }
+        if (tool.kind === 'mark' && tool.sym.u && fileOf(tool.sym.u) in ACCIDENTAL && !isTab(stave) && !isPercStave(stave) && svgPoint(e).x < L.musicStart) return keyAccTap(stepAt(e));
         if (tool.kind === 'mark' && isClefMark(tool.sym)) {
           // a clef dropped on a note after the first is a clef change from that note on (the start of the stave keeps its own clef)
           const p = svgPoint(e), at = nearestNote(p);
@@ -2200,7 +2228,7 @@ function staveBars(st, spw, level0) {
   let carry = {};
   const midiOf = (p, ii, alterOverride) => {
     const letter = ((p % 7) + 7) % 7;
-    const alter = alterOverride ?? (p in carry ? carry[p] : keyAlter(st.key || 0, letter));
+    const alter = alterOverride ?? (p in carry ? carry[p] : keyAlterOf(st, letter));
     return 12 * (Math.floor(p / 7) + 1) + SEMIS[letter] + alter + shift[ii];
   };
   // time of each item (tuplets squeeze, fermatas and caesuras stretch) and the bar it sits in, split like the layout does
@@ -2613,6 +2641,13 @@ const LANG = (() => {
             st.marks = st.marks.filter(x => !isClefMark(x)); st.marks.push({ ...named('Clefs', 'Tablature'), x: 40 }); st.lines = 6; st.tuning = [...tun];
           }
           else if ((m = t.match(/^K\(([+-]?\d)\)$/))) st.key = Math.max(-7, Math.min(7, +m[1]));
+          else if ((m = t.match(/^KS\(([^)]+)\)$/u))) {  // accidentals in the key signature, written where they sit: KS(F5#,B4b)
+            st.keyAcc = m[1].split(',').map(part => {
+              const ps = readPitches(part.trim()), acc = ps && ps.length === 1 && ps[0].mods.length === 1 && ACCS.has(ps[0].mods[0]) && ps[0].mods[0];
+              if (!acc) fail(t);
+              return { l: ((ps[0].p % 7) + 7) % 7, a: accAlter(acc), s: pitchToStep(st.clef, ps[0].p), ...(PLAIN_ACC.test(fileOf(MODS[acc].u)) ? {} : { u: MODS[acc].u }) };
+            });
+          }
           else if ((m = t.match(/^SND\((\w+)\)$/u)) && own(SOUNDS, m[1].toLowerCase())) { if (m[1].toLowerCase() !== 'basic') st.sound = m[1].toLowerCase(); }  // played as
           else if ((m = t.match(/^(\d{1,2})P(\d{1,2})$/))) { st.time = `${+m[1]}/${+m[2]}`; st.timeSym = null; }
           else if (t === 'CT' || t === 'AB') { st.time = t === 'CT' ? '4/4' : '2/2'; st.timeSym = t === 'CT' ? 'C' : 'cut'; }
@@ -2688,6 +2723,7 @@ const LANG = (() => {
       const cm = st.marks.find(isClefMark);
       out.push(cm && cm.d ? Object.keys(CLEF_VARS).find(c => CLEF_VARS[c] === cm.var) : cm && cm.n === 'Tablature' ? (t => t === 'GTR' ? 'TAB$' : `TAB(${t || [...tuningOf(st)].reverse().map(midiName).join('_')})$`)(tuningId(tuningOf(st))) : Object.keys(BASE_CLEFS).find(c => BASE_CLEFS[c] === st.clef));
       if (st.key) out.push(`K(${st.key > 0 ? '+' : ''}${st.key})`);
+      if (st.keyAcc?.length) out.push(`KS(${st.keyAcc.map(k => pitchName(stepToPitch(st.clef, k.s)) + ([...ACCS].find(c => k.u ? MODS[c].u === k.u : PLAIN_ACC.test(fileOf(MODS[c].u)) && accAlter(c) === k.a) || '')).join(',')})`);
       if (st.sound) out.push(`SND(${st.sound.toUpperCase()})`);
       out.push(st.timeSym === 'C' ? 'CT' : st.timeSym === 'cut' ? 'AB' : st.time.replace('/', 'P'));
       if (st.startRepeat) bars[0].push('[||:');
@@ -2795,6 +2831,8 @@ function cleanScore(data) {
       timeSym: st.timeSym === 'C' || st.timeSym === 'cut' ? st.timeSym : null,
       startRepeat: st.startRepeat === true, end: own(ENDS, st.end) ? st.end : 'single',
       ...(own(SOUNDS, st.sound) && st.sound !== 'basic' ? { sound: st.sound } : {}),
+      ...(Array.isArray(st.keyAcc) && st.keyAcc.length ? { keyAcc: st.keyAcc.slice(0, 7).filter(k => k && Number.isInteger(k.l) && k.l >= 0 && k.l <= 6 && typeof k.a === 'number' && Math.abs(k.a) <= 2)
+        .map(k => ({ l: k.l, a: k.a, s: int(k.s, -12, 20, 0), ...(typeof k.u === 'string' && IMG_PATH.test(k.u) ? { u: k.u } : {}) })) } : {}),
       join: st.join === 'brace' || st.join === 'bracket' ? st.join : null, lines: st.lines === 1 || st.lines === 6 ? st.lines : 5,
       ...(Array.isArray(st.tuning) && st.tuning.length >= 1 && st.tuning.length <= 10 && st.tuning.every(m => Number.isInteger(m) && m >= 0 && m <= 127) ? { tuning: st.tuning.slice() } : {}),
       items, marks: (Array.isArray(st.marks) ? st.marks : []).slice(0, 5000).map(cleanMark).filter(Boolean),
