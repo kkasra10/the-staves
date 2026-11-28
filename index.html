@@ -275,6 +275,7 @@
   <button class="btn" id="undo" title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
   <button class="btn" id="redo" title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
   <button class="btn danger" id="clear" title="Clear all staves">Clear all</button>
+  <button class="btn" id="merge" title="Make all the staves one score that plays together (braces and repeats stay)">⧉ Merge</button>
   <button class="btn" id="saveFile" title="Download this score as a file">⬇ Save</button>
   <button class="btn" id="instToggle" aria-pressed="false" title="Play a piano, guitar, violin or drum kit; what you play is written on a stave">♪ Instruments</button>
   <button class="btn" id="liveToggle" aria-pressed="false" title="Write the score as Staves code; the staves update as you type">✎ Live code</button>
@@ -1668,6 +1669,8 @@ function render() {
   document.getElementById('redo').disabled = !future.length;
   document.getElementById('clear').disabled = state.staves.every(s => !s.items.length && !s.marks.length) && state.staves.length === 1;
   document.getElementById('selGroup').hidden = !sel && !selMark;
+  const mg = document.getElementById('merge');
+  mg.textContent = merged() ? '⧉ Separate' : '⧉ Merge'; mg.disabled = state.staves.length < 2;
   const sm = selMark && state.staves[selMark.si]?.marks[selMark.mi], spec = sm && sm.d && NATIVE[sm.d];
   document.getElementById('selSmaller').hidden = document.getElementById('selBigger').hidden = !sm || !!sm.d;
   document.getElementById('selShorter').hidden = document.getElementById('selLonger').hidden = !(spec && spec.span != null);
@@ -1988,6 +1991,19 @@ document.getElementById('selDel').onclick = () => selMark ? removeMark(selMark.s
 document.getElementById('libToggle').onclick = () => document.getElementById('library').classList.toggle('open');
 document.getElementById('libClose').onclick = () => document.getElementById('library').classList.remove('open');
 document.getElementById('clear').onclick = () => { sel = selMark = null; commit(() => state = { staves: [newStave()] }); toast('All staves cleared.'); };
+// Merge: every stave joins the system below it, so the whole score plays together under one bracket; braces (pianos) stay
+// as they are, and so do repeats and other marks. Pressed again on a merged score, it separates the bracketed staves.
+const merged = () => state.staves.length > 1 && state.staves.slice(0, -1).every(st => st.join);
+document.getElementById('merge').onclick = () => {
+  if (state.staves.length < 2) return toast('Add another stave first: there is only one.');
+  const undoMerge = merged();
+  commit(() => state.staves.forEach((st, i) => {
+    if (i === state.staves.length - 1) return;
+    if (undoMerge) { if (st.join === 'bracket') st.join = null; } else if (!st.join) st.join = 'bracket';
+  }));
+  const times = new Set(state.staves.map(st => st.time));
+  toast(undoMerge ? 'Separated: the staves play one after another again.' : times.size > 1 ? 'Merged into one score. The staves have different time signatures, so their bars will not line up.' : 'Merged into one score: all the staves play together.');
+};
 document.getElementById('toastUndo').onclick = () => { undo(); document.getElementById('toast').style.display = 'none'; };
 document.getElementById('addStave').onclick = () => {
   commit(() => state.staves.push(newStave(state.staves[state.staves.length - 1])));
@@ -2599,7 +2615,7 @@ const LANG = (() => {
       const barAt = pos => pos <= 0 ? 0 : pos >= n ? barXs.length - 1 : L.bars.filter(b => b < L.items[pos].x).length;
       for (const b of atBar) {
         const k = barAt(b.pos), atEnd = b.pos >= n && n > 0;
-        if (atEnd && own(ENDS_CODE, b.code || b.end)) { st.end = ENDS_CODE[b.code || b.end]; continue; }
+        if (atEnd && own(ENDS_CODE, b.code || b.end)) { const e = ENDS_CODE[b.code || b.end]; if (e !== 'single' || st.end === 'single') st.end = e; continue; }  // a plain | after :||] does not undo it
         if (b.end) continue;  // bars split by themselves
         if (b.code === '[||:' && k === 0) { st.startRepeat = true; continue; }
         if (b.sym.u) st.marks.push({ ...b.sym, a: null, x: barXs[k] });
