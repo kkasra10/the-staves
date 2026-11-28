@@ -580,11 +580,11 @@ const NATIVE = {
     return box(x0, Math.min(ya, yb) - 22, x1, Math.max(ya, yb) + 22);
   } },
   clefAt: { anchor: 'note', draw(g, m, E) {
-    // a clef change: a small clef just before the note it starts from
+    // a clef change: a full-size clef (as at the start of the stave) just before the note it starts from
     const i = E.idx(m), c = CLEFS[m.var]; if (i < 0 || !c) return null;
-    const x = E.note(i).x - 26 - (E.graceRoom.get(m.a) || 0);
-    txt(g, x, yOf(c.at) - (m.var === 'treble' ? 6 : 2), c.glyph, { font: 'Noto Music', size: 36, italic: false, bold: false });
-    return box(x - 10, yOf(-2), x + 10, yOf(9));
+    const x = E.note(i).x - 46 - (E.graceRoom.get(m.a) || 0);
+    txt(g, x, yOf(c.at), c.glyph, { font: 'Noto Music', size: 52, italic: false, bold: false, anchor: 'start' });
+    return box(x - 2, yOf(-3), x + 34, yOf(11));
   } },
   grace: { anchor: 'note', draw(g, m, E) {
     // grace notes: small notes just before their note (gp: their pitches, gm: as MIDI), slashed when crushed in (acciaccatura)
@@ -1061,7 +1061,7 @@ const gk = t => t.toFixed(6);
 // room a note's grace notes need in front of it
 const graceRoom = st => new Map(st.marks.filter(m => m.d === 'grace' && m.gp?.length).map(m => [m.a, 13 * m.gp.length + 8]));
 // room in front of a note for its grace notes and a clef change
-const frontRoom = st => { const r = graceRoom(st); for (const m of st.marks) if (m.d === 'clefAt') r.set(m.a, (r.get(m.a) || 0) + 26); return r; };
+const frontRoom = st => { const r = graceRoom(st); for (const m of st.marks) if (m.d === 'clefAt') r.set(m.a, (r.get(m.a) || 0) + 46); return r; };
 function barGrid(staves) {
   const bars = [], start = Math.max(...staves.map(st => layout(st, 0).prefixX));
   const repStart = new Set(), repEnd = new Set();
