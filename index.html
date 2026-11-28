@@ -595,7 +595,8 @@ const NATIVE = {
   } },
   ped: { anchor: 'note', draw(g, m, E) {
     const i = E.idx(m); if (i < 0) return null;
-    const n = E.note(i), y = Math.max(yOf(8) + 46, n.bot + 36);
+    const n = E.note(i), near = [...Array(7)].map((_, k) => i - 3 + k).filter(k => k >= 0 && E.L.items[k]).map(k => E.note(k).bot);
+    const y = Math.max(yOf(8) + 46, ...near.map(b => b + 42));  // clear of the stems and beams around it
     if (m.var === 'up') txt(g, n.x, y + 4, '✱', { size: 16, italic: false, bold: false });
     else txt(g, n.x - 10, y, 'Ped.', { size: 16, anchor: 'start' });
     return box(n.x - 12, y - 14, n.x + (m.var === 'up' ? 12 : 30), y + 6);
