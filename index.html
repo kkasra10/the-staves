@@ -582,7 +582,7 @@ const NATIVE = {
   clefAt: { anchor: 'note', draw(g, m, E) {
     // a clef change: a full-size clef (as at the start of the stave) just before the note it starts from
     const i = E.idx(m), c = CLEFS[m.var]; if (i < 0 || !c) return null;
-    const x = E.note(i).x - 46 - (E.graceRoom.get(m.a) || 0);
+    const x = m.after ? E.note(i).x + 16 : E.note(i).x - 46 - (E.graceRoom.get(m.a) || 0);
     txt(g, x, yOf(c.at), c.glyph, { font: 'Noto Music', size: 52, italic: false, bold: false, anchor: 'start' });
     return box(x - 2, yOf(-3), x + 34, yOf(11));
   } },
@@ -1061,17 +1061,19 @@ const gk = t => t.toFixed(6);
 // room a note's grace notes need in front of it
 const graceRoom = st => new Map(st.marks.filter(m => m.d === 'grace' && m.gp?.length).map(m => [m.a, 13 * m.gp.length + 8]));
 // room in front of a note for its grace notes and a clef change
-const frontRoom = st => { const r = graceRoom(st); for (const m of st.marks) if (m.d === 'clefAt') r.set(m.a, (r.get(m.a) || 0) + 46); return r; };
+const frontRoom = st => { const r = graceRoom(st); for (const m of st.marks) if (m.d === 'clefAt' && !m.after) r.set(m.a, (r.get(m.a) || 0) + 46); return r; };
+// room after a note for a clef that follows it at the end of a stave
+const backRoom = st => new Map(st.marks.filter(m => m.d === 'clefAt' && m.after).map(m => [m.a, 46]));
 function barGrid(staves) {
   const bars = [], start = Math.max(...staves.map(st => layout(st, 0).prefixX));
   const repStart = new Set(), repEnd = new Set();
   for (const st of staves) {
     for (const m of st.marks) { if (m.d === 'repStart') repStart.add(m.bar); if (m.d === 'repEnd') repEnd.add(m.bar); }
-    const [n, d] = st.time.split('/').map(Number), cap = n / d, tup = tupletScales(st), room = frontRoom(st);
+    const [n, d] = st.time.split('/').map(Number), cap = n / d, tup = tupletScales(st), room = frontRoom(st), back = backRoom(st);
     let fill = 0, b = 0;
     st.items.forEach((it, i) => {
       const len = it.dur === 'measure' ? cap : itemVal(it) * tup[i];
-      (bars[b] = bars[b] || []).push([fill, fill + len, itemAdv(it) + (room.get(it.id) || 0)]);
+      (bars[b] = bars[b] || []).push([fill, fill + len, itemAdv(it) + (room.get(it.id) || 0) + (back.get(it.id) || 0)]);
       fill += len;
       if (fill >= cap - 1e-9 && i < st.items.length - 1) { b++; fill = 0; }
     });
@@ -1106,13 +1108,13 @@ function layout(stave, minWidth, grid) {
   const repAt = d => new Set(stave.marks.filter(m => m.d === d).map(m => m.bar));
   const repStart = grid ? grid.repStart : repAt('repStart'), repEnd = grid ? grid.repEnd : repAt('repEnd'), tup = tupletScales(stave);
   let origin = x;  // where this bar's music starts
-  const room = frontRoom(stave);
+  const room = frontRoom(stave), back = backRoom(stave);
   stave.items.forEach((it, ii) => {
     const g = grid && grid.bars[out.bars.length], at = g && g.x.get(gk(fill));
     if (at != null) x = origin + at;
     x += room.get(it.id) || 0;  // grace notes go in front
     out.items.push({ x: x + 6 + (it.dur === 'measure' ? itemAdv(it) / 2 - 12 : 0) });  // a bar rest sits in the middle of its bar
-    x += itemAdv(it);
+    x += itemAdv(it) + (back.get(it.id) || 0);
     fill += it.dur === 'measure' ? cap : itemVal(it) * tup[ii];
     if (g && fill >= cap - 1e-9) x = Math.max(x, origin + g.w);
     const last = ii === stave.items.length - 1;
@@ -1134,7 +1136,11 @@ function layout(stave, minWidth, grid) {
 function pitchToStep(clef, p) { return CLEFS[clef].top - p; }
 // the clef in force at each item: the stave's own, then any clef change (a clefAt mark) from its note on
 function clefsOf(st) {
-  const at = new Map((st.marks || []).filter(m => m.d === 'clefAt' && own(CLEFS, m.var)).map(m => [m.a, m.var]));
+  const at = new Map(), idx = new Map(st.items.map((it, i) => [it.id, i]));
+  for (const m of st.marks || []) if (m.d === 'clefAt' && own(CLEFS, m.var)) {
+    const t = m.after ? st.items[(idx.get(m.a) ?? -2) + 1] : { id: m.a };  // a clef after a note holds from the next one
+    if (t) at.set(t.id, m.var);
+  }
   let c = st.clef;
   return st.items.map(it => (c = at.get(it.id) || c));
 }
@@ -1425,7 +1431,7 @@ function render() {
           e.stopPropagation();
           if (tool.kind === 'erase') return removeItem(si, ii);
           if (tool.kind === 'beam') return beamTap(si, ii);
-          if (tool.kind === 'mark' && isClefMark(tool.sym) && ii > 0) return clefChange(ii);
+          if (tool.kind === 'mark' && isClefMark(tool.sym)) return clefChange(ii);
           sel = sel && sel.si === si && sel.ii === ii ? null : { si, ii };
           selMark = null;
           render();
@@ -1446,17 +1452,20 @@ function render() {
       };
       // where a tap or drag attaches a symbol
       // a library clef put on note `at` (after the first): a clef change from that note on
+      // a library clef put on note `at`: the clef goes after that note and holds from the next one on. Octave clefs (8va, 8vb ...)
+      // change to the plain clef. On the last note it waits there for the notes still to come.
       const clefChange = at => {
         const c = CLEF_OF[tool.sym.n] || (tool.sym.var ? { G: 'treble', F: 'bass' }[tool.sym.var[0]] : null);
         if (!c) return toast('Only treble, bass, alto and tenor clefs can change partway through a stave.');
-        const id = stave.items[at].id, had = stave.marks.find(m => m.d === 'clefAt' && m.a === id);
+        const next = stave.items[at + 1], m = next ? { d: 'clefAt', a: next.id, var: c } : { d: 'clefAt', a: stave.items[at].id, var: c, after: true };
+        const had = stave.marks.find(x => x.d === 'clefAt' && x.a === m.a && !!x.after === !!m.after);
         selMark = null; sel = null;
-        // the clef is always drawn where it is dropped (even if it is the clef already in force); dropping the same one again takes it away
+        // the clef is always drawn (even if it is the clef already in force); putting the same one there again takes it away
         commit(() => {
-          stave.marks = stave.marks.filter(m => m !== had);
-          if (!had || had.var !== c) stave.marks.push({ d: 'clefAt', a: id, var: c });
+          stave.marks = stave.marks.filter(x => x !== had);
+          if (!had || had.var !== c) stave.marks.push(m);
         });
-        toast(had && had.var === c ? 'Clef change removed.' : `${CLEFS[c].name} clef from this note on.`);
+        toast(had && had.var === c ? 'Clef change removed.' : `${CLEFS[c].name} clef after this note.`);
       };
       const nearestNote = p => {
         let best = -1, bd = 70;
@@ -1582,7 +1591,7 @@ function render() {
         if (tool.kind === 'mark' && isClefMark(tool.sym) && stave.items.length) {
           // a clef over a later note previews as the small clef change it will make there
           const p = svgPoint(e), at = nearestNote(p), c = CLEF_OF[tool.sym.n] || (tool.sym.var ? { G: 'treble', F: 'bass' }[tool.sym.var[0]] : null);
-          if (p.x > L.items[0].x + 14) return at > 0 && c && p.x <= L.items[at].x + 40 ? NATIVE.clefAt.draw(ghost, { d: 'clefAt', a: stave.items[at].id, var: c }, E) : undefined;
+          if (p.x > L.items[0].x - 14) return at >= 0 && c && p.x <= L.items[at].x + 60 ? NATIVE.clefAt.draw(ghost, stave.items[at + 1] ? { d: 'clefAt', a: stave.items[at + 1].id, var: c } : { d: 'clefAt', a: stave.items[at].id, var: c, after: true }, E) : undefined;
         }
         if (tool.kind === 'mark') {
           const m = { ...tool.sym, ...snap(tool.sym, svgPoint(e)) };
@@ -1616,9 +1625,9 @@ function render() {
         if (tool.kind === 'mark' && isClefMark(tool.sym)) {
           // a clef dropped on a note after the first is a clef change from that note on (the start of the stave keeps its own clef)
           const p = svgPoint(e), at = nearestNote(p);
-          if (stave.items.length && p.x > L.items[0].x + 14 && (at <= 0 || p.x > L.items[at].x + 40))
-            return toast('Drop the clef on the note where it should start (add that note first if it is not there yet).');
-          if (at > 0 && p.x > L.items[0].x + 14) return clefChange(at);
+          if (stave.items.length && p.x > L.items[0].x - 14 && (at < 0 || p.x > L.items[at].x + 60))
+            return toast('Click the note the clef should come after.');
+          if (at >= 0 && p.x > L.items[0].x - 14) return clefChange(at);
         }
         if (tool.kind === 'mark') {
           selMark = { si, mi: stave.marks.length }; sel = null;
@@ -2634,7 +2643,7 @@ const LANG = (() => {
         }
         for (; closes > 0; closes--) { const g = open.pop() || fail('*'); if (g.items.length) groups.push(g); }
       }
-      if (last) pending.forEach(s => attach(s, last));
+      if (last) pending.forEach(s => attach(s.d === 'clefAt' ? { ...s, after: true } : s, last));  // a clef at the very end comes after the last note
       staves.push(st);
       // now the bars are known, place everything that sits on a barline
       state.staves.push(st);
@@ -2700,7 +2709,7 @@ const LANG = (() => {
           const w = m.d === 'gliss' ? (m.var === 'straight' ? 'GLSS' : 'GLSW') : Object.keys(LINKS).find(k => LINKS[k] === m.d);
           links[i].push(w + (m.span != null && m.span !== NATIVE[m.d].span ? `(${m.span})` : ''));
         } else if (m.d === 'grace' && m.gp?.length) before[i].push(writeGrace(m, st.key || 0));
-        else if (m.d === 'clefAt') before[i].push(`CL(${Object.keys(BASE_CLEFS).find(c => BASE_CLEFS[c] === m.var).slice(0, 2)})`);
+        else if (m.d === 'clefAt') before[i + (m.after ? 1 : 0)].push(`CL(${Object.keys(BASE_CLEFS).find(c => BASE_CLEFS[c] === m.var).slice(0, 2)})`);
         else if (m.d === 'metronome') before[i].push(`MM(N${m.unit === 'half' ? 2 : 1}${m.dotted ? '.' : ''})=${m.bpm || 120}`);
         else if ((c = codeOf(MODS, m))) mods[i].push({ c, pi: ACCS.has(c) ? m.pi || 0 : 0 });
         else if (isNiente(m) && m.var && m.var !== 'o al') { const { sign, dir } = nienteOf(m); before[i].push(`${dir === 'dal' ? 'D' : ''}NIE(${sign})`); }
@@ -2711,7 +2720,7 @@ const LANG = (() => {
       for (let i = 0; i <= n; i++) {
         if (i > 0 && i < n && L.bars.some(b => b > L.items[i - 1].x && b < L.items[i].x)) out.push('|');
         out.push(...bars[i]);
-        if (i === n) break;
+        if (i === n) { out.push(...before[n]); break; }  // a clef after the last note
         const it = st.items[i], dc = Object.keys(DUR_CODES).find(k => DUR_CODES[k] === it.dur), on = c => mods[i].filter(x => x.pi === c).map(x => x.c);
         out.push(...before[i], ...opens[i]);
         if (it.dur === 'measure') out.push(`MMR(${it.count || 1})` + on(0).join(''));
@@ -2757,7 +2766,7 @@ function cleanMark(m) {
   for (const [k, max] of [['n', 80], ['var', 12], ['text', 40]]) if (m[k] != null) o[k] = str(m[k], max);
   for (const k of ['gp', 'gm']) if (Array.isArray(m[k])) o[k] = m[k].slice(0, 8).map(v => int(v, -10, 127, 0));  // grace note pitches
   if (m.unit === 'half' || m.unit === 'quarter') o.unit = m.unit;
-  for (const k of ['dotted', 'closed', 'hide', 'nobr']) if (typeof m[k] === 'boolean') o[k] = m[k];
+  for (const k of ['dotted', 'closed', 'hide', 'nobr', 'after']) if (typeof m[k] === 'boolean') o[k] = m[k];
   return o;
 }
 function cleanScore(data) {
