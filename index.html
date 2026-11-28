@@ -1365,7 +1365,8 @@ function render() {
     if (!stave.marks) stave.marks = [];
     // the stave grows taller when notes go above or below it, so high and low notes and their ledger lines are not cut off
     const clefs = clefsOf(stave), steps = isTab(stave) ? [] : stave.items.flatMap((it, i) => it.kind === 'note' ? pitchesOf(it).map(p => pitchToStep(clefs[i], p)) : []);
-    const y0 = Math.min(0, Math.floor(yOf(Math.min(0, ...steps)) - 45)), V = { y0, h: Math.max(H, Math.ceil(yOf(Math.max(8, ...steps)) + 45)) - y0 };
+    const low = stave.marks.some(m => m.d === 'ped' || m.d === 'pedline') ? 95 : 45;  // pedal marks sit below the lowest stems and beams
+    const y0 = Math.min(0, Math.floor(yOf(Math.min(0, ...steps)) - 45)), V = { y0, h: Math.max(H, Math.ceil(yOf(Math.max(8, ...steps)) + low)) - y0 };
     // on a drum stave, the cymbal and hi-hat places take X heads
     const xHeads = isPercStave(stave) ? new Set(Object.values(DRUM_KIT).filter(d => /hat|crash|ride/i.test(d.name)).map(d => pitchToStep(stave.clef, d.p))) : null;
     const L = Ls[si], clefGs = [], idOf = new Map(stave.items.map((it, i) => [it.id, i]));
