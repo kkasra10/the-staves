@@ -2347,6 +2347,25 @@ const LANG = (() => {
     }
     return out;
   }
+  // grace notes: GR(D5#) crushed in (acciaccatura), AP(G5) leaning (appoggiatura); several: GR(B4,C5). A pitch with no accidental follows the key
+  const accAlter = c => ACCIDENTAL[fileOf(MODS[c].u)];
+  function readGrace(kind, list, key) {
+    const gp = [], gm = [];
+    for (const part of list.split(',')) {
+      const ps = readPitches(part.trim());
+      if (!ps || ps.length !== 1 || ps[0].mods.some(c => !ACCS.has(c))) return null;
+      const { p, mods } = ps[0], letter = ((p % 7) + 7) % 7, acc = mods.find(c => ACCS.has(c));
+      gp.push(p); gm.push(12 * (Math.floor(p / 7) + 1) + SEMIS[letter] + Math.round(acc ? accAlter(acc) : keyAlter(key, letter)));
+    }
+    return gp.length ? nat('grace', { var: kind === 'GR' ? 'acc' : 'app', gp, gm }) : null;
+  }
+  function writeGrace(m, key) {
+    return (m.var === 'acc' ? 'GR' : 'AP') + '(' + m.gp.map((p, j) => {
+      const letter = ((p % 7) + 7) % 7, alter = (m.gm?.[j] ?? 0) - (12 * (Math.floor(p / 7) + 1) + SEMIS[letter]);
+      const acc = m.gm?.[j] == null || alter === keyAlter(key, letter) ? '' : [...ACCS].find(c => accAlter(c) === alter) || '';
+      return LETTERS[letter] + Math.floor(p / 7) + acc;
+    }).join(',') + ')';
+  }
   function read(textIn) {
     const staves = [];
     let id = 0;
@@ -2400,6 +2419,7 @@ const LANG = (() => {
           }
           else if ((m = t.match(/^MM\((N[12])(\.?)\)=(\d{2,3})$/))) pending.push(nat('metronome', { unit: m[1] === 'N2' ? 'half' : 'quarter', ...(m[2] ? { dotted: true } : {}), bpm: Math.max(10, Math.min(400, +m[3])) }));
           else if (own(SOLO, t)) pending.push(SOLO[t]);
+          else if ((m = t.match(/^(GR|AP)\(([^)]+)\)$/u))) { const g = readGrace(m[1], m[2], st.key || 0); if (!g) fail(t); pending.push(g); }
           else if ((m = t.match(/^(tie|slur|GLSW|GLSS|<<<|>>>)(?:\((\d{1,2})\))?$/))) {
             if (!last) fail(t);
             st.marks.push({ ...nat(LINKS[m[1]], m[1] === 'GLSS' ? { var: 'straight' } : {}), a: last.id, ...(m[2] ? { span: +m[2] } : {}) });
@@ -2473,7 +2493,8 @@ const LANG = (() => {
         } else if (Object.values(LINKS).includes(m.d)) {
           const w = m.d === 'gliss' ? (m.var === 'straight' ? 'GLSS' : 'GLSW') : Object.keys(LINKS).find(k => LINKS[k] === m.d);
           links[i].push(w + (m.span != null && m.span !== NATIVE[m.d].span ? `(${m.span})` : ''));
-        } else if (m.d === 'metronome') before[i].push(`MM(N${m.unit === 'half' ? 2 : 1}${m.dotted ? '.' : ''})=${m.bpm || 120}`);
+        } else if (m.d === 'grace' && m.gp?.length) before[i].push(writeGrace(m, st.key || 0));
+        else if (m.d === 'metronome') before[i].push(`MM(N${m.unit === 'half' ? 2 : 1}${m.dotted ? '.' : ''})=${m.bpm || 120}`);
         else if ((c = codeOf(MODS, m))) mods[i].push({ c, pi: ACCS.has(c) ? m.pi || 0 : 0 });
         else if ((c = codeOf(SOLO, m))) before[i].push(c);
         else if (m.t && [...m.t].length === 1) mods[i].push({ c: '_' + m.t, pi: 0 });  // fingering
