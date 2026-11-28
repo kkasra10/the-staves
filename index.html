@@ -70,6 +70,10 @@
   svg.stave.erasing { cursor: not-allowed; }
   svg.stave .item.hot, svg.stave .item.sel { color: var(--accent); }
   svg.stave .item.hidden { opacity: .22; }
+  /* merged: one clean score, no settings rows */
+  #staves.merged { background: var(--paper); border: 1px solid var(--border); border-radius: 12px; padding: 10px 0; margin-bottom: 16px; }
+  #staves.merged .stave-head { display: none; }
+  #staves.merged .stave-wrap { border: none; border-radius: 0; margin: 0; background: none; }
   .add-stave { width: 100%; height: 56px; border: 2px dashed var(--border); border-radius: 12px; background: none;
     color: var(--muted); font: 600 15px Inter, sans-serif; cursor: pointer; }
   .add-stave:hover { border-color: var(--accent); color: var(--accent); }
@@ -275,7 +279,7 @@
   <button class="btn" id="undo" title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
   <button class="btn" id="redo" title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
   <button class="btn danger" id="clear" title="Clear all staves">Clear all</button>
-  <button class="btn" id="merge" title="Make all the staves one score that plays together (braces and repeats stay)">⧉ Merge</button>
+  <button class="btn" id="merge" aria-pressed="false" title="Show the staves as one clean score, without their settings rows">⧉ Merge</button>
   <button class="btn" id="saveFile" title="Download this score as a file">⬇ Save</button>
   <button class="btn" id="instToggle" aria-pressed="false" title="Play a piano, guitar, violin or drum kit; what you play is written on a stave">♪ Instruments</button>
   <button class="btn" id="liveToggle" aria-pressed="false" title="Write the score as Staves code; the staves update as you type">✎ Live code</button>
@@ -1284,6 +1288,7 @@ function render() {
   for (const st of state.staves) for (const it of st.items) if (!it.id) it.id = newId();
   save();
   const host = document.getElementById('staves');
+  host.classList.toggle('merged', mergedView);
   host.innerHTML = '';
   const minWidth = Math.max(320, host.clientWidth - 2);
   // staves joined into a system share a bar grid and a width, so their bars line up and end together
@@ -1670,7 +1675,8 @@ function render() {
   document.getElementById('clear').disabled = state.staves.every(s => !s.items.length && !s.marks.length) && state.staves.length === 1;
   document.getElementById('selGroup').hidden = !sel && !selMark;
   const mg = document.getElementById('merge');
-  mg.textContent = merged() ? '⧉ Separate' : '⧉ Merge'; mg.disabled = state.staves.length < 2;
+  mg.textContent = mergedView ? '⧉ Settings' : '⧉ Merge'; mg.setAttribute('aria-pressed', mergedView);
+  mg.title = mergedView ? 'Show each stave\'s settings again' : 'Show the staves as one clean score, without their settings rows';
   const sm = selMark && state.staves[selMark.si]?.marks[selMark.mi], spec = sm && sm.d && NATIVE[sm.d];
   document.getElementById('selSmaller').hidden = document.getElementById('selBigger').hidden = !sm || !!sm.d;
   document.getElementById('selShorter').hidden = document.getElementById('selLonger').hidden = !(spec && spec.span != null);
@@ -1991,18 +1997,14 @@ document.getElementById('selDel').onclick = () => selMark ? removeMark(selMark.s
 document.getElementById('libToggle').onclick = () => document.getElementById('library').classList.toggle('open');
 document.getElementById('libClose').onclick = () => document.getElementById('library').classList.remove('open');
 document.getElementById('clear').onclick = () => { sel = selMark = null; commit(() => state = { staves: [newStave()] }); toast('All staves cleared.'); };
-// Merge: every stave joins the system below it, so the whole score plays together under one bracket; braces (pianos) stay
-// as they are, and so do repeats and other marks. Pressed again on a merged score, it separates the bracketed staves.
-const merged = () => state.staves.length > 1 && state.staves.slice(0, -1).every(st => st.join);
+// Merge: show the staves as one clean score, without their settings rows (they stay separate staves and play as before;
+// brackets, braces and repeats are untouched). Press again to bring the settings back. Remembered on this device.
+let mergedView = false;
+try { mergedView = localStorage.getItem('the-staves-merged') === '1'; } catch {}
 document.getElementById('merge').onclick = () => {
-  if (state.staves.length < 2) return toast('Add another stave first: there is only one.');
-  const undoMerge = merged();
-  commit(() => state.staves.forEach((st, i) => {
-    if (i === state.staves.length - 1) return;
-    if (undoMerge) { if (st.join === 'bracket') st.join = null; } else if (!st.join) st.join = 'bracket';
-  }));
-  const times = new Set(state.staves.map(st => st.time));
-  toast(undoMerge ? 'Separated: the staves play one after another again.' : times.size > 1 ? 'Merged into one score. The staves have different time signatures, so their bars will not line up.' : 'Merged into one score: all the staves play together.');
+  mergedView = !mergedView;
+  try { localStorage.setItem('the-staves-merged', mergedView ? '1' : '0'); } catch {}
+  render();
 };
 document.getElementById('toastUndo').onclick = () => { undo(); document.getElementById('toast').style.display = 'none'; };
 document.getElementById('addStave').onclick = () => {
