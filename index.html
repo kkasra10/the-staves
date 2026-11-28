@@ -1425,6 +1425,7 @@ function render() {
           e.stopPropagation();
           if (tool.kind === 'erase') return removeItem(si, ii);
           if (tool.kind === 'beam') return beamTap(si, ii);
+          if (tool.kind === 'mark' && isClefMark(tool.sym) && ii > 0) return clefChange(ii);
           sel = sel && sel.si === si && sel.ii === ii ? null : { si, ii };
           selMark = null;
           render();
@@ -1444,6 +1445,18 @@ function render() {
         return { ax: n.x, noteY: n.ys[m.pi] ?? n.y, stemUp: n.up, nextX, noteTop: n.top, noteBot: n.bot };
       };
       // where a tap or drag attaches a symbol
+      // a library clef put on note `at` (after the first): a clef change from that note on
+      const clefChange = at => {
+        const c = CLEF_OF[tool.sym.n] || (tool.sym.var ? { G: 'treble', F: 'bass' }[tool.sym.var[0]] : null);
+        if (!c) return toast('Only treble, bass, alto and tenor clefs can change partway through a stave.');
+        const id = stave.items[at].id;
+        selMark = null; sel = null;
+        commit(() => {
+          stave.marks = stave.marks.filter(m => !(m.d === 'clefAt' && m.a === id));
+          if (c !== (clefs[at - 1] || stave.clef)) stave.marks.push({ d: 'clefAt', a: id, var: c });
+        });
+        toast(`${CLEFS[c].name} clef from this note on.`);
+      };
       const nearestNote = p => {
         let best = -1, bd = 70;
         L.items.forEach((li, ii) => { const d = Math.abs(li.x - p.x); if (d < bd) { bd = d; best = ii; } });
@@ -1604,17 +1617,7 @@ function render() {
           const p = svgPoint(e), at = nearestNote(p);
           if (stave.items.length && p.x > L.items[0].x + 14 && (at <= 0 || p.x > L.items[at].x + 40))
             return toast('Drop the clef on the note where it should start (add that note first if it is not there yet).');
-          if (at > 0 && p.x > L.items[0].x + 14) {
-            const c = CLEF_OF[tool.sym.n] || (tool.sym.var ? { G: 'treble', F: 'bass' }[tool.sym.var[0]] : null);
-            if (!c) return toast('Only treble, bass, alto and tenor clefs can change partway through a stave.');
-            const id = stave.items[at].id;
-            selMark = null; sel = null;
-            commit(() => {
-              stave.marks = stave.marks.filter(m => !(m.d === 'clefAt' && m.a === id));
-              if (c !== (clefs[at - 1] || stave.clef)) stave.marks.push({ d: 'clefAt', a: id, var: c });
-            });
-            return toast(`${CLEFS[c].name} clef from this note on.`);
-          }
+          if (at > 0 && p.x > L.items[0].x + 14) return clefChange(at);
         }
         if (tool.kind === 'mark') {
           selMark = { si, mi: stave.marks.length }; sel = null;
