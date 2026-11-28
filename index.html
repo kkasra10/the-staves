@@ -1449,13 +1449,14 @@ function render() {
       const clefChange = at => {
         const c = CLEF_OF[tool.sym.n] || (tool.sym.var ? { G: 'treble', F: 'bass' }[tool.sym.var[0]] : null);
         if (!c) return toast('Only treble, bass, alto and tenor clefs can change partway through a stave.');
-        const id = stave.items[at].id;
+        const id = stave.items[at].id, had = stave.marks.find(m => m.d === 'clefAt' && m.a === id);
         selMark = null; sel = null;
+        // the clef is always drawn where it is dropped (even if it is the clef already in force); dropping the same one again takes it away
         commit(() => {
-          stave.marks = stave.marks.filter(m => !(m.d === 'clefAt' && m.a === id));
-          if (c !== (clefs[at - 1] || stave.clef)) stave.marks.push({ d: 'clefAt', a: id, var: c });
+          stave.marks = stave.marks.filter(m => m !== had);
+          if (!had || had.var !== c) stave.marks.push({ d: 'clefAt', a: id, var: c });
         });
-        toast(`${CLEFS[c].name} clef from this note on.`);
+        toast(had && had.var === c ? 'Clef change removed.' : `${CLEFS[c].name} clef from this note on.`);
       };
       const nearestNote = p => {
         let best = -1, bd = 70;
