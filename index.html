@@ -819,7 +819,9 @@ SYMBOL_GROUPS.push(
   { name: 'Organ manuals', text: true, items: ['Gt.', 'Sw.', 'Ch.', 'Ped.', 'So.', 'Orch.', 'Ant.', 'Echo.', 'Pos.'].map(t => [t, t]) },
 );
 
-const newStave = from => ({ clef: from?.clef || 'treble', key: from?.key || 0, time: from?.time || '4/4', startRepeat: false, end: 'single', items: [], marks: [] });
+const newStave = from => ({ clef: from?.clef || 'treble', key: from?.key || 0, time: from?.time || '4/4', startRepeat: false, end: 'single', ...(from?.sound ? { sound: from.sound } : {}), items: [], marks: [] });
+// what a stave can be played as (Sound in its header); 'basic' is the app's original simple synth
+const SOUNDS = { basic: 'Basic synth', piano: 'Piano', organ: 'Organ', guitar: 'Guitar', bass: 'Bass guitar', harp: 'Harp', violin: 'Violin', viola: 'Viola', cello: 'Cello', flute: 'Flute', clarinet: 'Clarinet', trumpet: 'Trumpet' };
 let state = load() || { staves: [newStave()] };
 let past = [], future = [];
 let tool = { kind: 'note', dur: 'quarter' };
@@ -1333,7 +1335,8 @@ function render() {
       ${isTab(stave) ? `<select data-k="tuning" aria-label="Instrument">${opts(Object.fromEntries([...Object.entries(TUNINGS).map(([k, t]) => [k, t.name]),
         ['custom', tuningId(tuningOf(stave)) ? 'Custom tuning…' : 'Custom: ' + [...tuningOf(stave)].reverse().map(midiName).join(' ')]]), tuningId(tuningOf(stave)) || 'custom')}</select>` : ''}
       <select data-k="startRepeat" aria-label="Start of line">${opts({ false: 'Plain start', true: 'Left repeat' }, String(stave.startRepeat))}</select>
-      <select data-k="end" aria-label="End of line">${opts(ENDS, stave.end)}</select>`;
+      <select data-k="end" aria-label="End of line">${opts(ENDS, stave.end)}</select>
+      ${isPercStave(stave) ? '' : `<select data-k="sound" aria-label="Played as" title="The instrument this stave is played as">${opts(SOUNDS, stave.sound || 'basic')}</select>`}`;
     head.querySelectorAll('select').forEach(s => s.onchange = () => commit(() => {
       const k = s.dataset.k;
       if (k === 'time') {
@@ -1350,6 +1353,7 @@ function render() {
         if (t) stave.tuning = t; else if (v != null) toast('Write each string as a note and octave, like E2 A2 D3 G3 B3 E4.');
         return;
       }
+      if (k === 'sound') { if (s.value === 'basic') delete stave.sound; else stave.sound = s.value; return; }
       stave[k] = k === 'startRepeat' ? s.value === 'true' : k === 'key' ? +s.value : s.value;
     }));
     if (state.staves.length > 1) {
@@ -2159,7 +2163,7 @@ function staveBars(st, spw, level0) {
       ev.midis = midis; ev.tie = ties.has(it.id);
       const order = midis.map((m, k) => k).sort((x, y) => midis[x] - midis[y]);
       order.forEach((k, rank) => {
-        const s = { midi: midis[k] + (p.harm ? 12 : 0), off: p.arp ? rank * 0.06 : 0, vol: p.harm ? vol * 0.6 : vol, pluck: p.pluck, harm: p.harm, perc, muted: muted[ii], fp: p.fp, fade: p.fade };
+        const s = { midi: midis[k] + (p.harm ? 12 : 0), off: p.arp ? rank * 0.06 : 0, vol: p.harm ? vol * 0.6 : vol, pluck: p.pluck, harm: p.harm, perc, muted: muted[ii], fp: p.fp, fade: p.fade, inst: st.sound };
         if (p.trem && k === 0 && items[ii + 1]?.kind === 'note') {
           // a two-note tremolo: the two notes take turns, fast, for both their lengths
           const b = ii + 1, other = midiOf(pitchesOf(items[b])[0], b), sec = (dur + itemVal(items[b]) * per[b].scale) * spw, nn = spw / 2 ** ((p.trem.num || 3) + 2);
@@ -2363,6 +2367,7 @@ function startPlayback() {
       src.start(at); src.stop(at + 0.2);
       return;
     }
+    if (o.inst && own(SOUNDS, o.inst) && o.inst !== 'basic') return instVoice(ctx, master, o.inst, midi, at, end, vol, o.fade);
     const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), g2 = ctx.createGain();
     // small speakers barely play low fundamentals, so low notes get more of the octave-up partial, which they can play
     o1.type = o.harm ? 'sine' : 'triangle'; o2.type = 'sine';
@@ -2555,6 +2560,7 @@ const LANG = (() => {
             st.marks = st.marks.filter(x => !isClefMark(x)); st.marks.push({ ...named('Clefs', 'Tablature'), x: 40 }); st.lines = 6; st.tuning = [...tun];
           }
           else if ((m = t.match(/^K\(([+-]?\d)\)$/))) st.key = Math.max(-7, Math.min(7, +m[1]));
+          else if ((m = t.match(/^SND\((\w+)\)$/u)) && own(SOUNDS, m[1].toLowerCase())) { if (m[1].toLowerCase() !== 'basic') st.sound = m[1].toLowerCase(); }  // played as
           else if ((m = t.match(/^(\d{1,2})P(\d{1,2})$/))) { st.time = `${+m[1]}/${+m[2]}`; st.timeSym = null; }
           else if (t === 'CT' || t === 'AB') { st.time = t === 'CT' ? '4/4' : '2/2'; st.timeSym = t === 'CT' ? 'C' : 'cut'; }
           else if ((m = t.match(/^(N\d+|N\/\d+)(\.?)(.*)$/u)) && own(DUR_CODES, m[1])) {
@@ -2629,6 +2635,7 @@ const LANG = (() => {
       const cm = st.marks.find(isClefMark);
       out.push(cm && cm.d ? Object.keys(CLEF_VARS).find(c => CLEF_VARS[c] === cm.var) : cm && cm.n === 'Tablature' ? (t => t === 'GTR' ? 'TAB$' : `TAB(${t || [...tuningOf(st)].reverse().map(midiName).join('_')})$`)(tuningId(tuningOf(st))) : Object.keys(BASE_CLEFS).find(c => BASE_CLEFS[c] === st.clef));
       if (st.key) out.push(`K(${st.key > 0 ? '+' : ''}${st.key})`);
+      if (st.sound) out.push(`SND(${st.sound.toUpperCase()})`);
       out.push(st.timeSym === 'C' ? 'CT' : st.timeSym === 'cut' ? 'AB' : st.time.replace('/', 'P'));
       if (st.startRepeat) bars[0].push('[||:');
       for (const m of st.marks) {
@@ -2734,6 +2741,7 @@ function cleanScore(data) {
       time: typeof st.time === 'string' && /^\d{1,2}\/\d{1,2}$/.test(st.time) && st.time.split('/').every(v => +v > 0) ? st.time : '4/4',
       timeSym: st.timeSym === 'C' || st.timeSym === 'cut' ? st.timeSym : null,
       startRepeat: st.startRepeat === true, end: own(ENDS, st.end) ? st.end : 'single',
+      ...(own(SOUNDS, st.sound) && st.sound !== 'basic' ? { sound: st.sound } : {}),
       join: st.join === 'brace' || st.join === 'bracket' ? st.join : null, lines: st.lines === 1 || st.lines === 6 ? st.lines : 5,
       ...(Array.isArray(st.tuning) && st.tuning.length >= 1 && st.tuning.length <= 10 && st.tuning.every(m => Number.isInteger(m) && m >= 0 && m <= 127) ? { tuning: st.tuning.slice() } : {}),
       items, marks: (Array.isArray(st.marks) ? st.marks : []).slice(0, 5000).map(cleanMark).filter(Boolean),
@@ -2801,7 +2809,17 @@ function readMusicXML(text) {
   const val = (n, ...path) => { for (const t of path) n = kid(n, t); return n ? n.textContent.trim() : null; };
   const staves = [], score = { marks: [], final: false, pendTempo: null }, skipped = { grace: 0 };
   let notes = 0;
+  // the instrument each part is for, from its sound name or its MIDI program
+  const partSound = id => {
+    const sp = [...root.querySelectorAll('score-part')].find(p => p.getAttribute('id') === id), name = sp?.querySelector('instrument-sound')?.textContent || '', prog = +(sp?.querySelector('midi-program')?.textContent) || 0;
+    const byName = [['keyboard.piano', 'piano'], ['keyboard.organ', 'organ'], ['pluck.guitar', 'guitar'], ['pluck.bass', 'bass'], ['pluck.harp', 'harp'], ['strings.violin', 'violin'], ['strings.viola', 'viola'],
+      ['strings.cello', 'cello'], ['strings.violoncello', 'cello'], ['wind.flutes', 'flute'], ['wind.reed.clarinet', 'clarinet'], ['brass.trumpet', 'trumpet']].find(([k]) => name.startsWith(k));
+    if (byName) return byName[1];
+    return prog >= 1 && prog <= 8 ? 'piano' : prog >= 17 && prog <= 24 ? 'organ' : prog >= 25 && prog <= 32 ? 'guitar' : prog >= 33 && prog <= 40 ? 'bass'
+      : { 41: 'violin', 42: 'viola', 43: 'cello', 47: 'harp', 57: 'trumpet', 72: 'clarinet', 74: 'flute' }[prog] || null;
+  };
   kids(root, 'part').forEach(part => {
+    const sound = partSound(part.getAttribute('id'));
     const measures = kids(part, 'measure');
     // first pass: how long each measure really is, and the time signature it is in (so a pickup bar can be padded to a whole bar)
     let div = 1, cap = 1;
@@ -3077,7 +3095,7 @@ function readMusicXML(text) {
       fill(t, total - t.at);
       const s = staffOf(t.staff), c0 = s.first || s.cur;
       s.clef = c0.clef; s.clefVar = s.perc ? 'neutral' : c0.clefVar || null;
-      const st = { clef: s.clef, key: s.perc || s.tab ? 0 : key || 0, time: time || '4/4', timeSym, startRepeat: false, end: 'single', items: [], marks: [...t.marks] };
+      const st = { ...(sound && !s.perc ? { sound } : {}), clef: s.clef, key: s.perc || s.tab ? 0 : key || 0, time: time || '4/4', timeSym, startRepeat: false, end: 'single', items: [], marks: [...t.marks] };
       if (s.clefVar) st.marks.push({ d: 'clef', var: s.clefVar });
       if (s.tab) {
         const [n, u, iw, ih] = SYMBOL_GROUPS.find(g => g.name === 'Clefs').items.find(it => it[0] === 'Tablature');
@@ -3214,6 +3232,54 @@ const I = () => INSTRUMENTS[inst.id];
 
 // ----- sound: each instrument has its own voice (struck strings, plucked strings, a bow, drums) -----
 const noiseBufs = new WeakMap();
+// One note of a stave played as an instrument (its Sound): struck, plucked, bowed, blown or organ pipes. It stops with the note (fades for niente).
+function instVoice(ctx, dest, kind, midi, at, end, vol, fade) {
+  const f = 440 * 2 ** ((midi - 69) / 12), g = ctx.createGain(), rel = 0.06, nodes = [], len = end - at;
+  const osc = (type, mult, lvl, to) => { const o = ctx.createOscillator(), og = ctx.createGain(); o.type = type; o.frequency.value = f * mult; og.gain.value = lvl; o.connect(og); og.connect(to); nodes.push(o); return o; };
+  const lowpass = (freq, q = 0.7) => { const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = Math.min(16000, freq); lp.Q.value = q; lp.connect(g); return lp; };
+  const vibrato = (os, depth, delay) => { const l = ctx.createOscillator(), d = ctx.createGain(); l.frequency.value = 5.5; d.gain.setValueAtTime(0, at); d.gain.linearRampToValueAtTime(f * depth, at + delay + 0.3); l.connect(d); os.forEach(o => d.connect(o.frequency)); nodes.push(l); };
+  let atk = 0.01, decays = false;
+  if (kind === 'guitar' || kind === 'bass' || kind === 'harp') {
+    const { b, rate } = pluckBuf(ctx, midi), src = ctx.createBufferSource();
+    src.buffer = b; src.playbackRate.value = rate; src.connect(lowpass(f * (kind === 'bass' ? 6 : kind === 'harp' ? 20 : 12)));
+    nodes.push(src); vol *= 1.2; atk = 0.003; decays = true;
+  } else if (kind === 'piano') {
+    const lp = lowpass(f * 9); lp.frequency.setValueAtTime(Math.min(14000, f * 9), at); lp.frequency.exponentialRampToValueAtTime(Math.min(9000, f * 3), at + Math.max(0.05, Math.min(1.2, len)));
+    osc('triangle', 1, 1, lp); osc('sine', 2, 0.35, lp); osc('sine', 3, 0.12, lp); osc('sine', 4.01, 0.05, lp);
+    atk = 0.004; decays = true;
+  } else if (kind === 'organ') {
+    const lp = lowpass(f * 12);
+    [[1, 1], [2, 0.6], [3, 0.3], [4, 0.25], [6, 0.12], [8, 0.1]].forEach(([k, l]) => osc('sine', k, l * 0.6, lp));
+    atk = 0.015;
+  } else if (kind === 'violin' || kind === 'viola' || kind === 'cello') {
+    const lp = lowpass(f * (kind === 'cello' ? 8 : 6), 0.9), os = [osc('sawtooth', 1, 0.5, lp), osc('sawtooth', 1.003, 0.5, lp)];
+    vibrato(os, 0.005, 0.2); atk = 0.08;
+  } else if (kind === 'flute') {
+    const lp = lowpass(f * 5), os = [osc('sine', 1, 1, lp), osc('sine', 2, 0.12, lp)];
+    const n = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), ng = ctx.createGain();
+    n.buffer = noiseOf(ctx); n.loop = true; bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = 6; ng.gain.value = 0.06;
+    n.connect(bp); bp.connect(ng); ng.connect(g); nodes.push(n);
+    vibrato(os, 0.004, 0.25); atk = 0.05;
+  } else if (kind === 'clarinet') {
+    osc('square', 1, 0.8, lowpass(f * 4)); atk = 0.03;
+  } else if (kind === 'trumpet') {
+    const lp = lowpass(f * 2); lp.frequency.setValueAtTime(f * 2, at); lp.frequency.linearRampToValueAtTime(Math.min(12000, f * 7), at + 0.06);
+    osc('sawtooth', 1, 0.85, lp); atk = 0.03;
+  }
+  atk = Math.min(atk, len * 0.5);
+  g.gain.setValueAtTime(0, at);
+  if (fade === 'in') { g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(vol, end); }  // dal niente
+  else if (fade === 'out') { g.gain.linearRampToValueAtTime(vol, at + atk); g.gain.exponentialRampToValueAtTime(0.0001, end); }  // al niente
+  else {
+    g.gain.linearRampToValueAtTime(vol, at + atk);
+    // struck and plucked strings die away while held; the others hold steady
+    if (decays) { g.gain.exponentialRampToValueAtTime(vol * Math.max(0.08, 0.6 - len * 0.25), end); }
+    else g.gain.setValueAtTime(vol, end);
+  }
+  g.gain.exponentialRampToValueAtTime(0.0001, end + rel);
+  g.connect(dest);
+  nodes.forEach(n => { n.start(at); n.stop(end + rel + 0.02); });
+}
 function noiseOf(ctx) {
   if (!noiseBufs.has(ctx)) {
     const b = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = b.getChannelData(0);
@@ -3801,12 +3867,12 @@ function newInstStave() {
   const ins = I(), last = state.staves[state.staves.length - 1], blank = state.staves.length === 1 && !last.items.length && !last.marks.length;
   const base = () => ({ ...newStave(last), clef: 'treble' });
   let add;
-  if (ins.kind === 'keys') add = [{ ...base(), join: 'brace' }, { ...base(), clef: 'bass' }];
+  if (ins.kind === 'keys') add = [{ ...base(), join: 'brace', sound: 'piano' }, { ...base(), clef: 'bass', sound: 'piano' }];
   else if (ins.kind === 'drums') add = [{ ...base(), key: 0, marks: [{ d: 'clef', var: 'neutral' }] }];
-  else if (ins.kind === 'bowed') add = [{ ...base(), clef: ins.clef }];
+  else if (ins.kind === 'bowed') add = [{ ...base(), clef: ins.clef, sound: { VLN: 'violin', VLA: 'viola', VC: 'cello' }[inst.id] }];
   else {
     const [n, u, iw, ih] = SYMBOL_GROUPS.find(g => g.name === 'Clefs').items.find(it => it[0] === 'Tablature');
-    add = [{ ...base(), lines: 6, tuning: [...ins.tun], marks: [{ u, n, iw, ih, x: 40 }] }];
+    add = [{ ...base(), lines: 6, tuning: [...ins.tun], sound: /^BASS/.test(inst.id) ? 'bass' : 'guitar', marks: [{ u, n, iw, ih, x: 40 }] }];
   }
   sel = selMark = null;
   commit(() => { if (blank) state.staves = add; else state.staves.push(...add); });
