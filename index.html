@@ -1565,6 +1565,11 @@ function render() {
         ghost.innerHTML = '';
         if (tool.kind === 'erase' || tool.kind === 'beam' || e.target.closest('.item, .mark')) return;
         if (tool.kind === 'stave') return;
+        if (tool.kind === 'mark' && isClefMark(tool.sym) && stave.items.length) {
+          // a clef over a later note previews as the small clef change it will make there
+          const p = svgPoint(e), at = nearestNote(p), c = CLEF_OF[tool.sym.n] || (tool.sym.var ? { G: 'treble', F: 'bass' }[tool.sym.var[0]] : null);
+          if (p.x > L.items[0].x + 14) return at > 0 && c && p.x <= L.items[at].x + 40 ? NATIVE.clefAt.draw(ghost, { d: 'clefAt', a: stave.items[at].id, var: c }, E) : undefined;
+        }
         if (tool.kind === 'mark') {
           const m = { ...tool.sym, ...snap(tool.sym, svgPoint(e)) };
           return m.d ? NATIVE[m.d].draw(ghost, m, E) : drawMark(ghost, m, placed(m));
@@ -1597,6 +1602,8 @@ function render() {
         if (tool.kind === 'mark' && isClefMark(tool.sym)) {
           // a clef dropped on a note after the first is a clef change from that note on (the start of the stave keeps its own clef)
           const p = svgPoint(e), at = nearestNote(p);
+          if (stave.items.length && p.x > L.items[0].x + 14 && (at <= 0 || p.x > L.items[at].x + 40))
+            return toast('Drop the clef on the note where it should start (add that note first if it is not there yet).');
           if (at > 0 && p.x > L.items[0].x + 14) {
             const c = CLEF_OF[tool.sym.n] || (tool.sym.var ? { G: 'treble', F: 'bass' }[tool.sym.var[0]] : null);
             if (!c) return toast('Only treble, bass, alto and tenor clefs can change partway through a stave.');
