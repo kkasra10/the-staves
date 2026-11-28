@@ -2766,14 +2766,12 @@ function readMusicXML(text) {
       if (t.tup && t.made.length > t.tup.i) t.marks.push({ d: 'tuplet', num: t.tup.num, ...(t.tup.of ? { of: t.tup.of } : {}), ...(t.tup.hide ? { hide: true } : t.tup.nobr ? { nobr: true } : {}), a: t.made[t.tup.i].item.id, span: t.made.length - 1 - t.tup.i });
       t.tup = null;
     };
-    // a pedal: a bracket line under its notes, or Ped. and its release
+    // a pedal: the engraved Ped. where it goes down and the release star where it comes up
     const closePedal = staff => {
       const g = pedals[staff];
       delete pedals[staff];
       if (!g?.t) return;
-      const end = g.t.made.length - 1;
-      if (g.line) g.t.marks.push({ d: 'pedline', a: g.t.made[g.i].item.id, span: Math.max(1, end - g.i) });
-      else g.t.marks.push({ d: 'ped', a: g.t.made[g.i].item.id }, { d: 'ped', var: 'up', a: g.t.made[end].item.id });
+      g.t.marks.push({ d: 'ped', a: g.t.made[g.i].item.id }, { d: 'ped', var: 'up', a: g.t.made[g.t.made.length - 1].item.id });
     };
     measures.forEach((meas, mi) => {
       let cur = 0;
@@ -2830,7 +2828,7 @@ function readMusicXML(text) {
             if (kid(dt, 'coda')) score.marks.push({ d: 'coda', bar: mi });
             const pd = kid(dt, 'pedal'), pt = pd?.getAttribute('type');
             if (pd && (pt === 'stop' || pt === 'change')) closePedal(staff);
-            if (pd && (pt === 'start' || pt === 'change')) pedals[staff] = { open: true, line: pd.getAttribute('line') !== 'no' };
+            if (pd && (pt === 'start' || pt === 'change')) pedals[staff] = { open: true };
             const words = kids(dt, 'words').map(w => w.textContent).join('').trim() || null;  // all its pieces of text
             const dir = words && ['D.C. al Fine', 'D.C. al Coda', 'D.S. al Fine', 'D.S. al Coda', 'D.C.', 'D.S.', 'Fine', 'To Coda'].find(d => words.replace(/\s+/g, ' ').toLowerCase().startsWith(d.toLowerCase()));
             if (dir) score.marks.push({ d: 'dir', text: dir, bar: mi });
