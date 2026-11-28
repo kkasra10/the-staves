@@ -1594,6 +1594,21 @@ function render() {
           if (tool.sym.d === 'repStart' && bar === 0) return commit(() => stave.startRepeat = true);
           if (tool.sym.d === 'repEnd' && bar === E.barXs.length - 1) return commit(() => stave.end = 'repeat');
         }
+        if (tool.kind === 'mark' && isClefMark(tool.sym)) {
+          // a clef dropped on a note after the first is a clef change from that note on (the start of the stave keeps its own clef)
+          const p = svgPoint(e), at = nearestNote(p);
+          if (at > 0 && p.x > L.items[0].x + 14) {
+            const c = CLEF_OF[tool.sym.n] || (tool.sym.var ? { G: 'treble', F: 'bass' }[tool.sym.var[0]] : null);
+            if (!c) return toast('Only treble, bass, alto and tenor clefs can change partway through a stave.');
+            const id = stave.items[at].id;
+            selMark = null; sel = null;
+            commit(() => {
+              stave.marks = stave.marks.filter(m => !(m.d === 'clefAt' && m.a === id));
+              if (c !== (clefs[at - 1] || stave.clef)) stave.marks.push({ d: 'clefAt', a: id, var: c });
+            });
+            return toast(`${CLEFS[c].name} clef from this note on.`);
+          }
+        }
         if (tool.kind === 'mark') {
           selMark = { si, mi: stave.marks.length }; sel = null;
           return commit(() => {
