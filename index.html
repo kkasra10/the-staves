@@ -78,6 +78,7 @@
   .add-stave { width: 100%; height: 56px; border: 2px dashed var(--border); border-radius: 12px; background: none;
     color: var(--muted); font: 600 15px Inter, sans-serif; cursor: pointer; }
   .add-stave:hover { border-color: var(--accent); color: var(--accent); }
+  .hint.legal { font-size: 12px; max-width: 720px; margin: 10px auto 0; }
   .hint { color: var(--muted); font-size: 13px; text-align: center; margin-top: 18px; line-height: 1.8; }
   .score-title { display: grid; gap: 2px; margin: 4px 0 14px; }
   .score-title input { border: none; background: none; color: var(--ink); text-align: center; padding: 2px 4px; border-radius: 6px; }
@@ -285,7 +286,7 @@
   <label class="tempo" title="Play every stave as this instrument; each stave's own Sound setting can still change it afterwards">Sound <select id="soundAll" aria-label="Sound for the whole score"></select></label>
   <button class="btn" id="merge" aria-pressed="false" title="Show the staves as one clean score, without their settings rows">⧉ Merge</button>
   <button class="btn" id="saveFile" title="Download this score as a file">⬇ Save</button>
-  <button class="btn" id="exportAudio" title="Download the music as an audio file (WAV), played with the staves' sounds">⬇ Audio</button>
+  <button class="btn" id="exportAudio" title="Download the music as an audio file (WAV), played with the staves' sounds. Only share audio of music you have the rights to.">⬇ Audio</button>
   <button class="btn" id="instToggle" aria-pressed="false" title="Play a piano, guitar, violin or drum kit; what you play is written on a stave">♪ Instruments</button>
   <button class="btn" id="liveToggle" aria-pressed="false" title="Write the score as Staves code; the staves update as you type">✎ Live code</button>
   <button class="btn" id="saveCode" title="Download this score as Staves code (.staves)">⬇ Code</button>
@@ -329,6 +330,7 @@
     <span class="desk"><br><kbd>1</kbd>–<kbd>9</kbd> breve…128th notes · <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>9</kbd> rests · <kbd>.</kbd> dot · <kbd>↑</kbd><kbd>↓</kbd> change pitch ·
     <kbd>←</kbd><kbd>→</kbd> move selection · <kbd>⌫</kbd> delete · <kbd>E</kbd> eraser · <kbd>⌘/Ctrl Z</kbd> undo</span>
     <br>Library symbols go where notation puts them: accidentals before the note, dynamics and pedal marks below, fermatas and ornaments above, clefs and signatures on the stave. Tap near a note to attach one; drag sideways to move it; ▲▼ nudge, A−/A+ resize.</p>
+  <p class="hint legal">THE-Staves is a tool for writing and playing music. You are responsible for having the rights to any music you enter, export or share: don't share audio or scores of copyrighted songs without the rights holder's permission. Your scores and exported audio stay on your device; nothing is uploaded.</p>
 </main>
 <aside class="library" id="library">
   <div class="lib-head">Symbols <span class="count" id="libCount"></span><button class="close" id="libClose" aria-label="Close">×</button></div>
@@ -3529,6 +3531,15 @@ function encodeWav(buf) {
 let exporting = false;
 document.getElementById('exportAudio').onclick = async () => {
   if (exporting) return;
+  // the first export on this device asks the person to take responsibility for the rights to what they share
+  let agreed = false;
+  try { agreed = localStorage.getItem('the-staves-rights') === '1'; } catch {}
+  if (!agreed) {
+    const r = await askChoice('Before you export', [{ q: 'You are responsible for the music you export and share', key: 'ok', options: [{ v: 'yes',
+      label: 'I understand', sub: 'I will only share audio of music I wrote, music in the public domain, or music I have permission to share.' }] }]);
+    if (!r) return;
+    try { localStorage.setItem('the-staves-rights', '1'); } catch {}
+  }
   const b = document.getElementById('exportAudio');
   exporting = true; b.disabled = true; b.textContent = '⬇ Rendering…';
   try {
@@ -3540,7 +3551,7 @@ document.getElementById('exportAudio').onclick = async () => {
     const blob = encodeWav(audio), name = (state.title || 'score').replace(/[\\/:*?"<>|]+/g, '').trim() || 'score', a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = name + '.wav'; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    toast(`Saved ${name}.wav (${Math.round(audio.duration)} s, ${(blob.size / 1e6).toFixed(1)} MB).`);
+    toast(`Saved ${name}.wav (${Math.round(audio.duration)} s, ${(blob.size / 1e6).toFixed(1)} MB). Only share it if you have the rights to the music.`);
   } catch (err) { toast('Could not export the audio: ' + err.message); }
   finally { exporting = false; b.disabled = false; b.textContent = '⬇ Audio'; }
 };
