@@ -46,6 +46,7 @@
   .btn:disabled { opacity: .4; cursor: default; }
   .tempo { display: inline-flex; align-items: center; gap: 4px; height: 40px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px;
     background: var(--paper); font: 600 14px Inter, sans-serif; flex-shrink: 0; }
+  .tempo select { border: none; background: none; color: var(--ink); font: 600 14px Inter, sans-serif; }
   .tempo input { width: 52px; border: none; background: none; color: var(--ink); font: 600 14px Inter, sans-serif; text-align: right; }
   @media (pointer: coarse) { .tempo { height: 44px; } .tempo input { font-size: 16px; } }
   .btn.play { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -279,6 +280,7 @@
   <button class="btn" id="undo" title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
   <button class="btn" id="redo" title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
   <button class="btn danger" id="clear" title="Clear all staves">Clear all</button>
+  <label class="tempo" title="Play every stave as this instrument; each stave's own Sound setting can still change it afterwards">Sound <select id="soundAll" aria-label="Sound for the whole score"></select></label>
   <button class="btn" id="merge" aria-pressed="false" title="Show the staves as one clean score, without their settings rows">⧉ Merge</button>
   <button class="btn" id="saveFile" title="Download this score as a file">⬇ Save</button>
   <button class="btn" id="instToggle" aria-pressed="false" title="Play a piano, guitar, violin or drum kit; what you play is written on a stave">♪ Instruments</button>
@@ -1737,6 +1739,7 @@ function render() {
   document.getElementById('redo').disabled = !future.length;
   document.getElementById('clear').disabled = state.staves.every(s => !s.items.length && !s.marks.length) && state.staves.length === 1;
   document.getElementById('selGroup').hidden = !sel && !selMark;
+  syncSoundAll();
   const mg = document.getElementById('merge');
   mg.textContent = mergedView ? '⧉ Settings' : '⧉ Merge'; mg.setAttribute('aria-pressed', mergedView);
   mg.title = mergedView ? 'Show each stave\'s settings again' : 'Show the staves as one clean score, without their settings rows';
@@ -2060,6 +2063,20 @@ document.getElementById('selDel').onclick = () => selMark ? removeMark(selMark.s
 document.getElementById('libToggle').onclick = () => document.getElementById('library').classList.toggle('open');
 document.getElementById('libClose').onclick = () => document.getElementById('library').classList.remove('open');
 document.getElementById('clear').onclick = () => { sel = selMark = null; commit(() => state = { staves: [newStave()] }); toast('All staves cleared.'); };
+// Sound for the whole score: sets every stave's instrument at once (drum staves keep the kit); single staves can be changed after
+function syncSoundAll() {
+  const box = document.getElementById('soundAll'), tuned = state.staves.filter(st => !isPercStave(st)), used = new Set(tuned.map(st => st.sound || 'basic'));
+  const now = used.size === 1 ? [...used][0] : 'mixed';
+  const html = (now === 'mixed' ? '<option value="mixed">Mixed</option>' : '') + Object.entries(SOUNDS).map(([k, n]) => `<option value="${k}">${n}</option>`).join('');
+  if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+  box.value = now; box.disabled = !tuned.length;
+}
+document.getElementById('soundAll').onchange = e => {
+  const v = e.target.value;
+  if (!own(SOUNDS, v)) return;
+  commit(() => state.staves.forEach(st => { if (isPercStave(st)) return; if (v === 'basic') delete st.sound; else st.sound = v; }));
+  toast(`Every stave now plays as ${SOUNDS[v].toLowerCase()}. Change single staves with their own Sound setting.`);
+};
 // Merge: show the staves as one clean score, without their settings rows (they stay separate staves and play as before;
 // brackets, braces and repeats are untouched). Press again to bring the settings back. Remembered on this device.
 let mergedView = false;
