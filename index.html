@@ -349,6 +349,8 @@ const NS = 'http://www.w3.org/2000/svg';
 const H = 180, TOP = 62, GAP = 13, STEP = GAP / 2;  // staff step 0 = top line, 8 = bottom line
 const MIN_STEP = -16, MAX_STEP = 24;  // as far as notes go: five more ledger lines each way than fit the usual stave height
 const DURS = [
+  { id: 'maxima', name: 'Maxima (octuple whole)', val: 8, adv: 150, flags: 0, filled: false, stem: false },
+  { id: 'longa', name: 'Longa (quadruple whole)', val: 4, adv: 124, flags: 0, filled: false, stem: false },
   { id: 'breve', name: 'Breve (double whole)', val: 2, adv: 104, flags: 0, filled: false, stem: false },
   { id: 'whole', name: 'Whole', val: 1, adv: 84, flags: 0, filled: false, stem: false },
   { id: 'half', name: 'Half', val: 1 / 2, adv: 60, flags: 0, filled: false, stem: true },
@@ -362,6 +364,8 @@ const DURS = [
 ];
 // a multi-measure rest fills a whole bar whatever the time signature; it shows how many bars it stands for
 const MEASURE = { id: 'measure', name: 'Multi-measure rest', val: 0, adv: 150, flags: 0, filled: false, stem: false };
+// the lengths the number keys 1-9 pick (breve to 128th; longa and maxima are on the tool bar only)
+const KEYED = () => DURS.filter(d => d.val <= 2);
 const durOf = id => DURS.find(d => d.id === id) || (id === 'measure' ? MEASURE : undefined);
 // A dot lengthens a note or rest by half
 const itemVal = it => durOf(it.dur).val * (it.dot ? 1.5 : 1);
@@ -762,6 +766,9 @@ const NATIVE_LIB = {
     ['Percussion clef on a single-line staff', '‖—', mk('clef', { var: 'single' })],
   ],
   'Rhythmic values of notes and rests': [
+    // the longest lengths: picking one is the same as its tool bar button
+    ['Maxima / Octuple whole note', '\u{1D1B6}', () => ({ kind: 'note', dur: 'maxima' })], ['Maxima / Octuple whole rest', '\u{1D13A}\u{1D13A}', () => ({ kind: 'rest', dur: 'maxima' })],
+    ['Longa / Quadruple whole note', '\u{1D1B7}', () => ({ kind: 'note', dur: 'longa' })], ['Longa / Quadruple whole rest', '\u{1D13A}', () => ({ kind: 'rest', dur: 'longa' })],
     ['Multi-measure rest (number of bars…)', '▬', () => { const r = askNumber('How many bars of rest?', 4, 2, 999, 'count'); return r && { kind: 'rest', dur: 'measure', count: r.count }; }],
   ],
   'Time signatures': [
@@ -805,7 +812,7 @@ const NATIVE_LIB = {
     ['Pedal line (bracket)', '└┘', mk('pedline')]],
 };
 // images replaced by the drawn symbols above (or not needed: the stave and ledger lines are always drawn)
-const REPLACED = /\/(\d+px-)?(Music-staff\.svg|Music-ledger-edited\.png|Accolade\.svg|Staff-bracket\.jpg|Octaveclef\d?\.(jpg|svg)|Music-GClef2\.jpg|Music-(neutralclef|unpitchedclef|measurerest|timesig|commontime|cuttime|metronome|glissando|triplet|arpeggio|crescendo|diminuendo|repeat|simile|volte|dacapo|dalsegno|pizzicato|snappizzicato|harmonic|upbow|downbow|pedalup|pedal0|pedal)\.svg|Semigarrapatea\.svg|Silencio_de_semigarrapatea\.svg|Compound_duple_drum_pattern\.png|Five-four_time_signature\.png|Tie-music\.png|(One|Two)_octaves?_(up|down)\.jpg|SegnoTeken\.svg|Coda_sign\.svg|Direct_music_symbol.*\.png|Con_sordino\.svg|Senza_sordino\.svg|Pedal_Mark_1\.svg)$/;
+const REPLACED = /\/(\d+px-)?(Music-octwholenote\.svg|Maxima_rest\.svg|Music-quadwholenote\.svg|Music-quadwholerest\.svg|Music-staff\.svg|Music-ledger-edited\.png|Accolade\.svg|Staff-bracket\.jpg|Octaveclef\d?\.(jpg|svg)|Music-GClef2\.jpg|Music-(neutralclef|unpitchedclef|measurerest|timesig|commontime|cuttime|metronome|glissando|triplet|arpeggio|crescendo|diminuendo|repeat|simile|volte|dacapo|dalsegno|pizzicato|snappizzicato|harmonic|upbow|downbow|pedalup|pedal0|pedal)\.svg|Semigarrapatea\.svg|Silencio_de_semigarrapatea\.svg|Compound_duple_drum_pattern\.png|Five-four_time_signature\.png|Tie-music\.png|(One|Two)_octaves?_(up|down)\.jpg|SegnoTeken\.svg|Coda_sign\.svg|Direct_music_symbol.*\.png|Con_sordino\.svg|Senza_sordino\.svg|Pedal_Mark_1\.svg)$/;
 // the drawn symbols keep the article's picture as their button icon
 const ARTICLE_PIC = new Map(SYMBOL_GROUPS.flatMap(g => g.items).map(([, u]) => [u.split('/').pop().replace(/^\d+px-/, ''), u]));
 const PIC_OF = [
@@ -1021,6 +1028,9 @@ const line = (g, x1, y1, x2, y2, w = 1.3) => el('line', { x1, y1, x2, y2, stroke
 // Rests are drawn as shapes so their position on the staff is exact, independent of font metrics.
 function drawRest(g, durId, x) {
   const f = { fill: 'currentColor' };
+  // longa rest: a block down two spaces; maxima rest: two of them side by side
+  if (durId === 'longa') return el('rect', { x: x - 4, y: yOf(2), width: 8, height: 4 * STEP, ...f }, g);
+  if (durId === 'maxima') { el('rect', { x: x - 9, y: yOf(2), width: 7, height: 4 * STEP, ...f }, g); return el('rect', { x: x + 2, y: yOf(2), width: 7, height: 4 * STEP, ...f }, g); }
   if (durId === 'breve') return el('rect', { x: x - 4, y: yOf(2), width: 8, height: 2 * STEP, ...f }, g);    // fills the 3rd space
   if (durId === 'whole') return el('rect', { x: x - 8, y: yOf(2), width: 16, height: STEP, ...f }, g);   // hangs from 4th line
   if (durId === 'half') return el('rect', { x: x - 8, y: yOf(4) - STEP, width: 16, height: STEP, ...f }, g); // sits on middle line
@@ -1059,6 +1069,10 @@ function drawNote(g, durId, x, s, bare, xs) {
     if (xs && xs.has(st)) {
       line(g, hx - 5.5, y - 5.5, hx + 5.5, y + 5.5, 1.8); line(g, hx - 5.5, y + 5.5, hx + 5.5, y - 5.5, 1.8);
       if (!d.filled) el('circle', { cx: hx, cy: y, r: 8.2, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 }, g);
+    } else if (d.id === 'longa' || d.id === 'maxima') {
+      const w = d.id === 'longa' ? 16 : 30;
+      el('rect', { x: hx - w / 2, y: y - 5, width: w, height: 10, fill: 'none', stroke: 'currentColor', 'stroke-width': 2.6 }, g);
+      line(g, hx + w / 2 - 1.3, y, hx + w / 2 - 1.3, y + 30, 2);  // the tail on the right, going down
     } else el('ellipse', { cx: hx, cy: y, rx: 7.6, ry: 5.4, transform: `rotate(-20 ${hx} ${y})`,
       fill: d.filled ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': d.filled ? 0 : 2.2 }, g);
     if (d.id === 'breve') for (const bx of [-11, -13.5, 11, 13.5]) line(g, hx + bx, y - 7, hx + bx, y + 7, 1.4);
@@ -2024,7 +2038,8 @@ function buildPalette() {
   const make = (kind, d, i) => {
     const b = document.createElement('button');
     b.className = 'tool'; b.dataset.kind = kind; b.dataset.dur = d.id;
-    b.title = `${d.name} ${kind} (${kind === 'rest' ? 'Shift+' : ''}${i + 1})`;
+    const k = KEYED().indexOf(d);
+    b.title = `${d.name} ${kind}` + (k >= 0 ? ` (${kind === 'rest' ? 'Shift+' : ''}${k + 1})` : '');
     const deep = d.flags >= 3, deeper = d.flags >= 5;
     const svg = el('svg', { viewBox: kind === 'rest' ? (deeper ? '-18 24 36 80' : deep ? '-17 34 34 64' : '-15 42 30 46') : (deeper ? '-20 0 40 92' : deep ? '-18 14 36 74' : '-15 40 30 52') });
     drawSymbol(svg, kind, d.id, 0, 4);
@@ -2230,7 +2245,7 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { sel = null; return render(); }
   }
   const n = parseInt(e.code.replace('Digit', ''), 10);
-  if (n >= 1 && n <= DURS.length) setTool({ kind: e.shiftKey ? 'rest' : 'note', dur: DURS[n - 1].id });
+  if (n >= 1 && n <= KEYED().length) setTool({ kind: e.shiftKey ? 'rest' : 'note', dur: KEYED()[n - 1].id });
   if (e.key === '.') toggleDot();
   if (e.key.toLowerCase() === 'c') toggleChord();
   if (e.key.toLowerCase() === 'b') startBeam();
@@ -2773,7 +2788,7 @@ const LANG = (() => {
   const CLEF_VARS = { 'TR-8$': 'G8vb', 'TR+8$': 'G8va', 'TR-15$': 'G15mb', 'TR+15$': 'G15ma', 'BS-8$': 'F8vb', 'BS+8$': 'F8va', '2TR$': 'GG', 'NC||$': 'neutral', 'NCB$': 'neutralBox', 'PC-$': 'single' };
   const BASE_CLEFS = { 'TR$': 'treble', 'AL$': 'alto', 'TN$': 'tenor', 'BS$': 'bass' };
   // counted in crotchets: N1 is a crotchet, N4 a semibreve, N/4 a semiquaver
-  const DUR_CODES = { N8: 'breve', N4: 'whole', N2: 'half', N1: 'quarter', 'N/2': 'eighth', 'N/4': 'sixteenth', 'N/8': 'thirtysecond',
+  const DUR_CODES = { N32: 'maxima', N16: 'longa', N8: 'breve', N4: 'whole', N2: 'half', N1: 'quarter', 'N/2': 'eighth', 'N/4': 'sixteenth', 'N/8': 'thirtysecond',
     'N/16': 'sixtyfourth', 'N/32': 'onetwentyeighth', 'N/64': 'twofiftysixth' };
   const DIRS = { DC: 'D.C.', DCAF: 'D.C. al Fine', DCAC: 'D.C. al Coda', DS: 'D.S.', DSAF: 'D.S. al Fine', DSAC: 'D.S. al Coda', FINE: 'Fine', TCOD: 'To Coda' };
   // written on a note, straight after its pitch (accidentals first)
@@ -2792,8 +2807,7 @@ const LANG = (() => {
   const ACCS = new Set(['b', '#', '§', 'bb', 'x', 'b1^', 'b2^', 'b1^b', 'b2^b', '#^', '##^']);
   // their own word, attached to the note that comes next
   const SOLO = {
-    N32: named(RHY, 'Large (Maxima) / Octuple whole note'), R32: named(RHY, 'Large (Maxima) / Octuple whole rest'),
-    N16: named(RHY, 'Longa / Quadruple whole note'), R16: named(RHY, 'Longa / Quadruple whole rest'), NG: named(RHY, 'Ghost note'),
+    NG: named(RHY, 'Ghost note'),
     BM: named('Breaks', 'Breath mark'), CS: named('Breaks', 'Caesura'), ARP: nat('arpeggio'),
     ...Object.fromEntries(['PPP', 'PP', 'P', 'MP', 'MF', 'F', 'FF', 'FFF', 'SFZ', 'FP', 'NIE'].map((c, i) => [c, img('Dynamics', i)])),
     ...Object.fromEntries(['LH', 'RH', 'lH', 'rH', 'mg', 'md', 'ms', 'mi'].map((c, i) => [c, text('Hands (piano)', grp('Hands')[i][0])])),
@@ -3147,7 +3161,7 @@ async function mxlScore(buf) {
   if (!path) throw new Error('there is no score inside it');
   return xmlText(await zip.read(path));
 }
-const XML_DUR = { breve: 'breve', whole: 'whole', half: 'half', quarter: 'quarter', eighth: 'eighth', '16th': 'sixteenth', '32nd': 'thirtysecond',
+const XML_DUR = { maxima: 'maxima', long: 'longa', breve: 'breve', whole: 'whole', half: 'half', quarter: 'quarter', eighth: 'eighth', '16th': 'sixteenth', '32nd': 'thirtysecond',
   '64th': 'sixtyfourth', '128th': 'onetwentyeighth', '256th': 'twofiftysixth' };
 const XML_DYN = { ppp: 'Pianississimo', pp: 'Pianissimo', p: 'Piano', mp: 'Mezzo piano', mf: 'Mezzo forte', f: 'Forte', ff: 'Fortissimo', fff: 'Fortississimo', sfz: 'Sforzando', fp: 'Fortepiano' };
 const XML_ART = { staccato: 'Staccato', staccatissimo: 'Staccatissimo', tenuto: 'Tenuto', accent: 'Accent', 'strong-accent': 'Marcato', fermata: 'Fermata or Pause' };
@@ -4229,7 +4243,7 @@ function instSay(msg, err) {
   const s = document.getElementById('instStatus');
   s.textContent = msg; s.classList.toggle('err', instErr);
 }
-const UK_NAME = { breve: 'breve', whole: 'semibreve', half: 'minim', quarter: 'crotchet', eighth: 'quaver', sixteenth: 'semiquaver', thirtysecond: 'demisemiquaver',
+const UK_NAME = { maxima: 'maxima', longa: 'longa', breve: 'breve', whole: 'semibreve', half: 'minim', quarter: 'crotchet', eighth: 'quaver', sixteenth: 'semiquaver', thirtysecond: 'demisemiquaver',
   sixtyfourth: 'hemidemisemiquaver', onetwentyeighth: '128th note', twofiftysixth: '256th note' };
 function instHelp() {
   if (inst.rec) return;
@@ -4317,7 +4331,7 @@ function buildInst() {
   document.getElementById('instClose').onclick = () => document.getElementById('instToggle').click();
   // note lengths: the same tools as the tool bar, so both stay in step
   const lens = document.getElementById('instLens');
-  DURS.slice(1, 8).forEach(d => {
+  DURS.filter(d => d.val <= 1).slice(0, 7).forEach(d => {
     const b = document.createElement('button');
     b.className = 'tool'; b.dataset.kind = 'note'; b.dataset.dur = d.id; b.title = UK_NAME[d.id][0].toUpperCase() + UK_NAME[d.id].slice(1) + ' (length of each note you play)';
     const svg = el('svg', { viewBox: d.flags >= 3 ? '-18 14 36 74' : '-15 40 30 52' });
