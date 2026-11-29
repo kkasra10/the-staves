@@ -2526,6 +2526,8 @@ function startPlayback() {
   }
   if (preparing) return;
   const ctx = new AC(), out = ctx.createDynamicsCompressor(), master = ctx.createGain();
+  // the limiter only catches peaks (near full scale), so ppp to fff keep their difference
+  out.threshold.value = -6; out.knee.value = 6; out.ratio.value = 4; out.attack.value = 0.003; out.release.value = 0.2;
   master.gain.value = 0.35; master.connect(out); out.connect(ctx.destination);
   player = { ctx, timers: [], glows: [] };
   const b = document.getElementById('play');
@@ -2556,7 +2558,7 @@ function startPlayback() {
       const map = sampleBufs, k = [...map.keys()].filter(x => x.startsWith(o.inst + ':') && map.get(x)).map(x => +x.split(':')[1]).reduce((b, x) => b == null || Math.abs(x - midi) < Math.abs(b - midi) ? x : b, null);
       const buf = k != null && map.get(o.inst + ':' + k);
       if (buf) {
-        const src = ctx.createBufferSource(), rel = 0.08, v = Math.min(3, vol / loudness(f) * 2.8 * (buf.norm || 1));
+        const src = ctx.createBufferSource(), rel = 0.08, v = vol / loudness(f) * 2 * (buf.norm || 1);  // no ceiling here: the dynamics set how loud it is
         src.buffer = buf; src.playbackRate.value = 2 ** ((midi - k) / 12);
         if (o.glideTo != null) src.playbackRate.exponentialRampToValueAtTime(2 ** ((o.glideTo - k) / 12), end);
         let tail = g;
