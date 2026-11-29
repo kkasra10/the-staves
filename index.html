@@ -276,6 +276,9 @@
     <button class="btn" id="selShorter" title="Cover one note/bar less ([)" hidden>◀ span</button>
     <button class="btn" id="selLonger" title="Cover one note/bar more (])" hidden>span ▶</button>
     <button class="btn" id="selEdit" title="Change its number or text" hidden>Edit…</button>
+    <button class="btn" id="selHide" title="Hide this note: still played, not printed (H)" hidden>Hide</button>
+    <button class="btn" id="selCrossDown" title="Draw this note on the stave below (Alt+↓)" hidden>⤓ Stave</button>
+    <button class="btn" id="selCrossUp" title="Draw this note on the stave above (Alt+↑)" hidden>⤒ Stave</button>
     <button class="btn" id="selSmaller" title="Smaller (−)" hidden>A−</button>
     <button class="btn" id="selBigger" title="Bigger (+)" hidden>A+</button>
     <button class="btn" id="selDel" title="Delete (Backspace)">Delete</button>
@@ -517,7 +520,14 @@ const NATIVE = {
     } else wavy(g, x0, y0, x1, y1);
     return box(x0, y0 - 6, x1, y1 + 6);
   } },
-  tuplet: { anchor: 'note', span: 2, edit: m => askNumber('Tuplet number (e.g. 3, 5, 6, 7)', m.num || 3, 2, 32, 'num'), draw(g, m, E) {
+  tuplet: { anchor: 'note', span: 2, edit: m => {
+    const v = prompt('Tuplet: its number, or number:normal notes (e.g. 3, 5, 6:4). Add h to hide it, n to show the number without a bracket (e.g. 3n).',
+      (m.num || 3) + (m.of ? ':' + m.of : '') + (m.hide ? 'h' : m.nobr ? 'n' : ''));
+    const t = v != null && v.trim().match(/^(\d{1,2})(?::(\d{1,2}))?([hn]?)$/);
+    if (v != null && !t) toast('Write it like 3, 5:4, 3h or 3n.');
+    if (!t || +t[1] < 2) return null;
+    return { num: +t[1], of: t[2] ? +t[2] : undefined, hide: t[3] === 'h' || undefined, nobr: t[3] === 'n' || undefined };
+  }, draw(g, m, E) {
     const R = spanOf(m, E, (m.num || 3) - 1); if (!R) return null;
     const above = R.A.up, y = above ? minOf(R.ns, n => n.top) - 9 : maxOf(R.ns, n => n.bot) + 9, h = above ? 6 : -6;
     const x0 = R.A.x - 9, x1 = R.B.x + 9, mid = (x0 + x1) / 2;
@@ -815,8 +825,13 @@ const NATIVE_LIB = {
     ['Arpeggiated chord', '⌇', mk('arpeggio')],
     ['Chord (add notes to a note)', '\u{1D158}\u{1D158}', () => { toggleChord(true); return null; }],
     ['Beam (join tails of quavers and shorter)', '\u266B', mk('beam', { span: 1 })],
+    ['Two-note tremolo (between this note and the next)', '≡', mk('trem', { span: 1, num: 3 })],
   ],
-  'Dynamics': [['Crescendo (hairpin)', '\u{1D192}', mk('cresc')], ['Diminuendo (hairpin)', '\u{1D193}', mk('dim')]],
+  'Accidentals and key signatures: Key signatures': [
+    ['Key change (from this note on)…', '♮♯', () => { const r = askNumber('New key: how many sharps (e.g. 3) or flats (e.g. -2)? 0 for none.', 0, -7, 7, 'var'); return r && mk('keyAt', { var: String(r.var) })(); }],
+  ],
+  'Dynamics': [['Crescendo (hairpin)', '\u{1D192}', mk('cresc')], ['Diminuendo (hairpin)', '\u{1D193}', mk('dim')],
+    ['Text (any words; p, mf, sfz… in them are drawn as dynamics)…', 'Aa', () => { const r = askText('Text on the note', 'sempre staccato e p', 'text'); return r && r.text.trim() && { kind: 'mark', sym: { t: r.text.trim().slice(0, 60), n: r.text.trim().slice(0, 60) } }; }]],
   'Octave signs': [['Ottava alta (8va)', '8va', mk('ottava', { var: '8va' })], ['Ottava bassa (8vb)', '8vb', mk('ottava', { var: '8vb' })],
     ['Quindicesima alta (15ma)', '15ma', mk('ottava', { var: '15ma' })], ['Quindicesima bassa (15mb)', '15mb', mk('ottava', { var: '15mb' })]],
   'Repetition, codas, and other direction symbols': [
@@ -2000,6 +2015,9 @@ function render() {
   document.getElementById('selShorter').hidden = document.getElementById('selLonger').hidden = !(spec && spec.span != null);
   const selItem = sel && state.staves[sel.si]?.items[sel.ii];
   document.getElementById('selEdit').hidden = !((spec && spec.edit) || isNiente(sm) || (selItem && selItem.dur === 'measure'));
+  const hb = document.getElementById('selHide'); hb.hidden = !selItem || !!sm; if (selItem) hb.textContent = selItem.hide ? 'Show' : 'Hide';
+  document.getElementById('selCrossDown').hidden = !selItem || !!sm || selItem.kind !== 'note' || crossTarget(sel.si, (selItem.xs || 0) + 1) < 0 && !(selItem.xs < 0);
+  document.getElementById('selCrossUp').hidden = !selItem || !!sm || selItem.kind !== 'note' || crossTarget(sel.si, (selItem.xs || 0) - 1) < 0 && !(selItem.xs > 0);
   document.getElementById('selUp').disabled = document.getElementById('selDown').disabled = sm ? !!sm.d : (!selItem || selItem.kind === 'rest');
   document.getElementById('chordTool')?.setAttribute('aria-pressed', chordMode);
   instSync();
@@ -2100,7 +2118,7 @@ function editSelected() {
   if (isNiente(m)) return askNiente(nienteOf(m)).then(v => v && commit(() => m.var = v));
   if (!spec || !spec.edit) return;
   const patch = spec.edit(m);
-  if (patch) commit(() => { Object.assign(m, patch); if (m.d === 'tuplet' && patch.num) m.span = patch.num - 1; });
+  if (patch) commit(() => { Object.assign(m, patch); for (const k in patch) if (patch[k] === undefined) delete m[k]; if (m.d === 'tuplet' && patch.num) m.span = patch.num - 1; });
 }
 function spanSelected(delta) {
   const m = selMark && state.staves[selMark.si]?.marks[selMark.mi], spec = m && m.d && NATIVE[m.d];
@@ -2376,6 +2394,15 @@ document.getElementById('redo').onclick = redo;
 document.getElementById('selUp').onclick = () => selMark ? moveMark(-1) : nudge(1);
 document.getElementById('selDown').onclick = () => selMark ? moveMark(1) : nudge(-1);
 document.getElementById('selEdit').onclick = editSelected;
+function toggleHide() {
+  const it = sel && state.staves[sel.si]?.items[sel.ii];
+  if (!it) return;
+  commit(() => { if (it.hide) delete it.hide; else it.hide = true; });
+  toast(it.hide ? 'Hidden: still played, not printed (shown faintly while editing).' : 'Shown again.');
+}
+document.getElementById('selHide').onclick = toggleHide;
+document.getElementById('selCrossDown').onclick = () => crossMove(1);
+document.getElementById('selCrossUp').onclick = () => crossMove(-1);
 document.getElementById('selShorter').onclick = () => spanSelected(-1);
 document.getElementById('selLonger').onclick = () => spanSelected(1);
 document.getElementById('selSmaller').onclick = () => resizeMark(1 / 1.2);
@@ -2451,6 +2478,7 @@ document.addEventListener('keydown', e => {
   if (e.key === '.') toggleDot();
   if (e.key.toLowerCase() === 'c') toggleChord();
   if (e.key.toLowerCase() === 'b') startBeam();
+  if (e.key.toLowerCase() === 'h' && !e.metaKey && !e.ctrlKey && sel) toggleHide();
   if (e.key.toLowerCase() === 'v' && !e.metaKey && !e.ctrlKey) document.getElementById('voice2').click();
   if (e.key.toLowerCase() === 'x' && !e.metaKey && !e.ctrlKey) flipStem();
   if (e.key.toLowerCase() === 'e') document.getElementById('eraser').click();
