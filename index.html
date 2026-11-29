@@ -275,6 +275,7 @@
   </div>
   <div class="spacer"></div>
   <button class="btn play" id="play" title="Play the music (Space)">▶ Play</button>
+  <button class="btn" id="pause" title="Pause / resume (P)" aria-pressed="false" hidden>⏸ Pause</button>
   <button class="btn" id="findPlaying" title="Jump to the note being played (F)" hidden>⌖ Find</button>
   <label class="tempo" title="Playback speed in beats per minute">♩ =<input id="tempo" type="number" min="20" max="400" step="1" inputmode="numeric" aria-label="Beats per minute"></label>
   <button class="btn" id="undo" title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
@@ -2124,6 +2125,7 @@ document.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'b') startBeam();
   if (e.key.toLowerCase() === 'e') document.getElementById('eraser').click();
   if (e.key.toLowerCase() === 'f') findPlaying();
+  if (e.key.toLowerCase() === 'p') togglePause();
 });
 // Keep the tool bar usable while pinch-zoomed: pin it (and an open symbol sheet) to the visible area and undo the zoom on it
 const vv = window.visualViewport;
@@ -2427,12 +2429,21 @@ let player = null;
 function stopPlayback() {
   if (!player) return;
   player.timers.forEach(clearTimeout);
+  cancelAnimationFrame(player.frame);
   player.ctx.close();
   player = null;
   document.querySelectorAll('svg.stave .item.playing').forEach(g => g.classList.remove('playing'));
   const b = document.getElementById('play');
   b.textContent = '▶ Play'; b.classList.remove('on');
   document.getElementById('findPlaying').hidden = true;
+  document.getElementById('pause').hidden = true;
+}
+// Pause freezes the music where it is (the audio clock stops, and the highlighting with it); Resume carries on from there
+function togglePause() {
+  if (!player) return;
+  const b = document.getElementById('pause');
+  if (player.ctx.state === 'running') { player.ctx.suspend(); b.textContent = '▶ Resume'; b.setAttribute('aria-pressed', true); }
+  else { player.ctx.resume(); b.textContent = '⏸ Pause'; b.setAttribute('aria-pressed', false); }
 }
 // Real instrument recordings for the staves' Sounds: the FluidR3 General MIDI soundfont, one file per instrument with every note
 // A0-C8, fetched the first time a stave plays as that instrument (only its notes are read out of it; nothing in it is run)
@@ -2492,10 +2503,12 @@ function startPlayback() {
   if (preparing) return;
   const ctx = new AC(), out = ctx.createDynamicsCompressor(), master = ctx.createGain();
   master.gain.value = 0.35; master.connect(out); out.connect(ctx.destination);
-  player = { ctx, timers: [] };
+  player = { ctx, timers: [], glows: [] };
   const b = document.getElementById('play');
   b.textContent = '■ Stop'; b.classList.add('on');
   document.getElementById('findPlaying').hidden = false;
+  const pb = document.getElementById('pause');
+  pb.hidden = false; pb.textContent = '⏸ Pause'; pb.setAttribute('aria-pressed', false);
   const t0 = ctx.currentTime + 0.12;
   let noise = null;
   const voice = (midi, at, dur, vol, o = {}) => {
@@ -2556,11 +2569,8 @@ function startPlayback() {
     else { g.gain.linearRampToValueAtTime(vol, at + 0.012); g.gain.exponentialRampToValueAtTime(vol * 0.45, at + dip); g.gain.setValueAtTime(vol * 0.45, end); g.gain.exponentialRampToValueAtTime(0.0001, end + rel); }
     for (const osc of [o1, o2]) { osc.start(at); osc.stop(end + rel + 0.02); }
   };
-  const glow = (si, ii, at, dur) => {
-    const ms = (at - ctx.currentTime) * 1000;
-    player.timers.push(setTimeout(() => { player.now = { si, ii }; document.querySelector(`svg.stave .item[data-si="${si}"][data-ii="${ii}"]`)?.classList.add('playing'); }, ms));
-    player.timers.push(setTimeout(() => document.querySelector(`svg.stave .item[data-si="${si}"][data-ii="${ii}"]`)?.classList.remove('playing'), ms + dur * 1000 - 30));
-  };
+  // the highlighting follows the audio clock, so a pause stops it too
+  const glow = (si, ii, at, dur) => player.glows.push({ si, ii, at, end: at + dur - 0.03 });
   const bars = scoreBars(spw), jobs = [];
   // later metronome marks change the speed from their bar on (scaled the same way if the tempo box was changed)
   const mm = new Map(), first = state.staves.flatMap(s => s.marks || []).find(m => m.d === 'metronome'), factor = first ? bpm / (first.bpm || bpm) : 1;
@@ -2599,7 +2609,18 @@ function startPlayback() {
     if (next < jobs.length) player.timers.push(setTimeout(pump, 250));
   };
   pump();
-  player.timers.push(setTimeout(stopPlayback, (cursor - ctx.currentTime) * 1000 + 600));
+  const until = cursor + 0.6, lit = new Set(), item = (si, ii) => document.querySelector(`svg.stave .item[data-si="${si}"][data-ii="${ii}"]`);
+  player.glows.sort((a, b) => a.at - b.at);
+  let gi = 0;
+  const frame = () => {
+    if (!player) return;
+    const t = ctx.currentTime;
+    while (gi < player.glows.length && player.glows[gi].at <= t) { const g = player.glows[gi++]; lit.add(g); player.now = { si: g.si, ii: g.ii }; item(g.si, g.ii)?.classList.add('playing'); }
+    for (const g of lit) if (g.end <= t) { lit.delete(g); item(g.si, g.ii)?.classList.remove('playing'); }
+    if (t >= until) return stopPlayback();
+    player.frame = requestAnimationFrame(frame);
+  };
+  frame();
 }
 // ---------- Staves code: Kasra's text notation for a score, one stave per line (codes follow the library, top to bottom) ----------
 const LANG = (() => {
@@ -3346,6 +3367,7 @@ function findPlaying() {
   if (g) g.ownerSVGElement.scrollIntoView({ behavior: 'smooth', block: 'center' });  // its line (an SVG group cannot be scrolled to itself)
 }
 document.getElementById('findPlaying').onclick = findPlaying;
+document.getElementById('pause').onclick = togglePause;
 // Live code: the score as Staves code; typing redraws the staves, and changes made on the staves show up here
 const liveBox = document.getElementById('liveCode'), liveStatus = document.getElementById('liveStatus');
 function syncLive() {
