@@ -2573,6 +2573,9 @@ function togglePause() {
 }
 // Real instrument recordings for the staves' Sounds: the FluidR3 General MIDI soundfont, one file per instrument with every note
 // A0-C8, fetched the first time a stave plays as that instrument (only its notes are read out of it; nothing in it is run)
+// instruments that can hold a note (bowed, blown, sung, organs, synth leads and pads): a note longer than the recording loops its
+// steady middle. Struck and plucked ones die away on their own, as the real ones do.
+const SUSTAINED = new Set(SOUND_GROUPS.filter(([g]) => /Organs|Strings|Voices|Brass|Woodwind|Synth leads|Synth pads/.test(g)).flatMap(([, list]) => list.map(([k]) => k)).filter(k => k !== 'pizzicato_strings'));
 const SAMPLE_FILE = Object.fromEntries(SOUND_GROUPS.flatMap(([, list]) => list.map(([k, , f]) => [k, f])));
 const sampleSets = {}, sampleBufs = new Map(), sampleTried = new Set();  // sampleTried: 'sound:midi' already fetched (or given up on)  // sound -> Promise of Map(midi -> base64 mp3), or null if it could not load; 'sound:midi' -> AudioBuffer
 const SAMPLE_NOTE = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
@@ -2597,7 +2600,11 @@ async function prepareSamples(needs) {
     await Promise.all([...new Set([...midis].map(m => nearestSample(map, m)))].map(async k => {
       const key = sound + ':' + k;
       if (sampleBufs.has(key) || k == null) return;
-      try { const bin = atob(map.get(k)), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); const buf = await dec.decodeAudioData(bytes.buffer), d = buf.getChannelData(0); let peak = 1e-4; for (let i = 0; i < d.length; i += 4) peak = Math.max(peak, Math.abs(d[i])); buf.norm = 0.45 / peak; sampleBufs.set(key, buf); }  // every recording brought to the same peak
+      try { const bin = atob(map.get(k)), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); const buf = await dec.decodeAudioData(bytes.buffer), d = buf.getChannelData(0); let peak = 1e-4; for (let i = 0; i < d.length; i += 4) peak = Math.max(peak, Math.abs(d[i])); buf.norm = 0.45 / peak;
+        // where a held note loops: the steady middle of the recording, cut where the wave crosses zero going up so the join does not click
+        const up = i => { while (i < d.length - 1 && !(d[i] <= 0 && d[i + 1] > 0)) i++; return i; };
+        buf.loopA = up(Math.floor(d.length * 0.3)); buf.loopB = up(Math.floor(d.length * 0.9));
+        sampleBufs.set(key, buf); }  // every recording brought to the same peak
       catch { sampleBufs.set(key, null); }
     }));
   }));
@@ -2687,6 +2694,7 @@ function startPlayback(exporting) {
       if (buf) {
         const src = ctx.createBufferSource(), rel = 0.08, v = vol / loudness(f) * 2 * (buf.norm || 1);  // no ceiling here: the dynamics set how loud it is
         src.buffer = buf; src.playbackRate.value = 2 ** ((midi - k) / 12);
+        if (SUSTAINED.has(o.inst) && buf.loopB > buf.loopA) { src.loop = true; src.loopStart = buf.loopA / buf.sampleRate; src.loopEnd = buf.loopB / buf.sampleRate; }  // held as long as the note
         if (o.glideTo != null) src.playbackRate.exponentialRampToValueAtTime(2 ** ((o.glideTo - k) / 12), end);
         let tail = g;
         if (o.muted) { const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1100; g.connect(lp); tail = lp; }
