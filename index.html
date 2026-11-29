@@ -159,6 +159,7 @@
   .sym-btn[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent); border-color: var(--accent); }
   .sym-btn img { width: 100%; height: 40px; object-fit: contain; pointer-events: none; }
   .sym-btn .txt { height: 40px; display: grid; place-items: center; font: italic 700 15px Georgia, serif; }
+  .sym-btn .txt.glyph.dyn { font-size: 30px; }
   .sym-btn .txt.glyph { font: 400 22px 'Noto Music', Georgia, serif; white-space: nowrap; overflow: hidden; max-width: 100%; }
   .stave-wrap { position: relative; }
   .stave-wrap.joined .scroller { margin-left: 22px; }
@@ -410,6 +411,11 @@ const SYMBOL_GROUPS = [{"name":"Lines","items":[["Staff/stave","commons/2/20/Mus
 {"name":"Repetition, codas, and other direction symbols","items":[["Repeat signs","commons/a/a9/Music-repeat.svg",219,127],["Simile marks","commons/8/8d/Music-simile.svg",600,301],["Volta brackets","commons/9/92/Music-volte.svg",200,200],["Da capo","commons/5/51/Music-dacapo.svg",200,200],["Dal segno","commons/9/95/Music-dalsegno.svg",200,200],["Segno","commons/8/82/SegnoTeken.svg",29,44],["Coda","commons/8/8a/Coda_sign.svg",24,26],["Direct","https://thumb.wikimedia.org/wikipedia/commons/thumb/7/7d/Direct_music_symbol_%28Guida%2C_W%C3%A4chter%2C_custos%29.png/250px-Direct_music_symbol_%28Guida%2C_W%C3%A4chter%2C_custos%29.png",1042,652]]},
 {"name":"Instrument-specific notation: Bowed string instruments","items":[["Left-hand pizzicato","commons/d/dd/Music-pizzicato.svg",200,200],["Snap pizzicato","commons/8/85/Music-snappizzicato.svg",200,200],["Natural harmonic","commons/7/7e/Music-harmonic.svg",200,200],["Up bow","commons/3/3f/Music-upbow.svg",200,200],["Down bow","commons/8/80/Music-downbow.svg",200,200],["Con sordino","commons/0/09/Con_sordino.svg",600,400],["Senza sordino","commons/2/27/Senza_sordino.svg",600,400]]},
 {"name":"Instrument-specific notation: Pedal marks","items":[["Engage pedal","commons/0/08/Pedal_Mark_1.svg",40,26],["Release pedal","commons/2/2f/Music-pedalup.svg",139,135],["Variable pedal mark","commons/d/d9/Music-pedal0.svg",781,781],["Variable pedal mark","commons/b/bb/Music-pedal.svg",200,200]]}];
+// dynamics drawn from the music font's own engraved letters (p, m, f, s, z), so they show even when a picture cannot be fetched
+const DYN_GLYPH = { 'Music_dynamic_pianississimo.svg': '\u{1D18F}\u{1D18F}\u{1D18F}', 'Music_dynamic_pianissimo.svg': '\u{1D18F}\u{1D18F}', 'Music_dynamic_piano.svg': '\u{1D18F}',
+  'Music_dynamic_mezzo_piano.svg': '\u{1D190}\u{1D18F}', 'Music_dynamic_mezzo_forte.svg': '\u{1D190}\u{1D191}', 'Music_dynamic_forte.svg': '\u{1D191}', 'Music_dynamic_fortissimo.svg': '\u{1D191}\u{1D191}',
+  'Music_dynamic_fortississimo.svg': '\u{1D191}\u{1D191}\u{1D191}', 'Music_expression_sforzando_sfz.svg': '\u{1D18D}\u{1D191}\u{1D18E}', 'Music_dynamic_fortepiano.svg': '\u{1D191}\u{1D18F}' };
+const dynGlyph = u => DYN_GLYPH[String(u || '').split('/').pop().replace(/^\d+px-/, '')];
 const imgUrl = u => u.startsWith('http') ? u : 'https://upload.wikimedia.org/wikipedia/' + u;
 // Note and rest images that the built-in palette already provides (breve to 128th, plus dotted) are left out of the library
 const BUILT_IN = /\/(Music-(doublewhole|whole|half|quarter|eighth|sixteenth|thirtysecond|sixtyfourth|hundredtwentyeighth)(note|rest)|Crochet2|Sixtyfourth-note|Music-dotnote)\.svg$|\/(250px-)?Dotted_quarter_rest\.png$/;
@@ -1834,6 +1840,10 @@ function drawMark(g, m, geo) {
     const t = el('text', { x: geo.x + geo.w / 2, y: geo.y + geo.h * 0.8, 'font-family': 'Georgia, serif', 'font-style': 'italic', 'font-weight': 700,
       'font-size': geo.h, 'text-anchor': 'middle', fill: 'currentColor' }, g);
     t.textContent = m.t;
+  } else if (dynGlyph(m.u)) {
+    // a dynamic: the engraved letters, filling the place its picture would take
+    const t = el('text', { x: geo.x + geo.w / 2, y: geo.y + geo.h * 0.72, 'font-family': 'Noto Music', 'font-size': 34, 'text-anchor': 'middle', fill: 'currentColor' }, g);  // one size for all, as engraved
+    t.textContent = dynGlyph(m.u);
   } else if (isNiente(m)) {
     // the chosen sign, not the picture of all three
     const { sign } = nienteOf(m), t = el('text', { x: geo.x + geo.w / 2, y: geo.y + geo.h * 0.85, 'font-family': 'Georgia, serif', 'font-style': sign === 'n' ? 'italic' : 'normal',
@@ -1902,8 +1912,13 @@ function buildLibrary() {
       const sym = grp.text ? { t: u, n: name, g: grp.name } : { u, n: name, iw, ih };
       if (pic) b.innerHTML = '<img loading="lazy" alt=""><span class="lbl"></span>';
       else if (grp.text || native) b.innerHTML = '<div class="txt"></div><span class="lbl"></span>';
+      else if (dynGlyph(u)) b.innerHTML = '<div class="txt glyph dyn"></div><span class="lbl"></span>';
       else b.innerHTML = `<img loading="lazy" alt=""><span class="lbl"></span>`;
-      if (pic) b.querySelector('img').src = imgUrl(pic);
+      // a picture that fails to load (Wikimedia sometimes turns some away when many are asked for at once) is tried again
+      const im = b.querySelector('img');
+      if (im) im.onerror = () => { const n = +(im.dataset.tries || 0); if (n < 3) { im.dataset.tries = n + 1; setTimeout(() => { im.src = im.src.split('?')[0] + '?try=' + (n + 1); }, 1200 * (n + 1)); } };
+      if (dynGlyph(u)) b.querySelector('.txt').textContent = dynGlyph(u);
+      else if (pic) b.querySelector('img').src = imgUrl(pic);
       else if (native) { const t = b.querySelector('.txt'); t.textContent = iw; t.classList.add('glyph'); }
       else if (grp.text) b.querySelector('.txt').textContent = u; else b.querySelector('img').src = imgUrl(u);
       b.querySelector('.lbl').textContent = name;
