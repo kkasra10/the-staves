@@ -1414,9 +1414,22 @@ function render() {
       if (k === 'sound') { if (s.value === 'basic') delete stave.sound; else stave.sound = s.value; return; }
       stave[k] = k === 'startRepeat' ? s.value === 'true' : k === 'key' ? +s.value : s.value;
     }));
+    // copy this stave; paste a copied one below it (also works across tabs, via this device's storage)
+    const cp = document.createElement('button');
+    cp.className = 'remove'; cp.title = 'Copy this stave'; cp.textContent = '⧉';
+    cp.onclick = () => copyStave(si);
+    head.appendChild(cp);
+    if (copiedStave()) {
+      const ps = document.createElement('button');
+      ps.className = 'remove'; ps.title = 'Paste the copied stave below this one'; ps.textContent = '⎘';
+      ps.style.marginLeft = '0';
+      ps.onclick = () => pasteStave(si + 1);
+      head.appendChild(ps);
+    }
+    cp.style.marginLeft = 'auto';
     if (state.staves.length > 1) {
       const rm = document.createElement('button');
-      rm.className = 'remove'; rm.title = 'Remove this stave'; rm.textContent = '×';
+      rm.className = 'remove'; rm.title = 'Remove this stave'; rm.textContent = '×'; rm.style.marginLeft = '0';
       rm.onclick = () => { sel = selMark = null; commit(() => state.staves.splice(si, 1)); };
       head.appendChild(rm);
     }
@@ -2080,6 +2093,32 @@ function beamTap(si, ii) {
     st.marks.push({ d: 'beam', a: first.id, span: b - a });
   });
   toast(tails > 1 ? 'Beamed.' : 'Beamed, but only quavers and shorter have tails to join; change the note lengths to see it.');
+}
+// Copy and paste a whole stave: the copy keeps its notes, symbols and settings but gets fresh ids (so it is independent of the original)
+// and does not join the stave below it
+let clipStave = null;
+function copiedStave() {
+  if (clipStave) return clipStave;
+  try { const v = localStorage.getItem('the-staves-clip'); return v ? (clipStave = v) : null; } catch { return null; }
+}
+function copyStave(si) {
+  clipStave = JSON.stringify(state.staves[si]);
+  try { localStorage.setItem('the-staves-clip', clipStave); } catch {}
+  render();
+  toast(`Stave ${si + 1} copied. Press ⎘ on a stave to paste it below that one.`);
+}
+function pasteStave(at) {
+  const raw = copiedStave();
+  if (!raw) return;
+  let st;
+  try { st = cleanScore({ staves: [JSON.parse(raw)] }).staves[0]; } catch { return toast('The copied stave could not be read.'); }
+  const ids = new Map(st.items.map(it => [it.id, newId()]));
+  st.items.forEach(it => { it.id = ids.get(it.id) ?? newId(); });
+  st.marks.forEach(m => { if (m.a != null && ids.has(m.a)) m.a = ids.get(m.a); });
+  st.join = null;
+  sel = selMark = null;
+  commit(() => state.staves.splice(at, 0, st));
+  toast(`Pasted as stave ${at + 1}.`);
 }
 let toastTimer;
 function toast(msg) {
