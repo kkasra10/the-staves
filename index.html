@@ -742,6 +742,9 @@ const mk = (d, extra = {}) => () => ({ kind: 'mark', sym: { d, ...extra } });
 const staveTool = apply => () => ({ kind: 'stave', apply });
 const timeTool = (time, sym) => staveTool(st => { st.time = time; st.timeSym = sym; });
 const NATIVE_LIB = {
+  // grace notes: pick one, click the note it leads into, then click the pitch (again for more)
+  'Ornaments': [['Acciaccatura (grace note, crushed)', '\u{1D194}', () => ({ kind: 'grace', var: 'acc', target: null })],
+    ['Appoggiatura (grace note, leaning)', '\u{1D195}', () => ({ kind: 'grace', var: 'app', target: null })]],
   'Lines': [
     ['Brace (joins this stave to the next)', '\u{1D114}', staveTool(st => { st.join = st.join === 'brace' ? null : 'brace'; })],
     ['Bracket (joins this stave to the next)', '\u{1D115}', staveTool(st => { st.join = st.join === 'bracket' ? null : 'bracket'; })],
@@ -1490,6 +1493,10 @@ function render() {
           e.stopPropagation();
           if (tool.kind === 'erase') return removeItem(si, ii);
           if (tool.kind === 'beam') return beamTap(si, ii);
+          if (tool.kind === 'grace' && it.kind === 'note') {
+            tool.target = { si, ii }; sel = { si, ii }; selMark = null; render();
+            return toast('Now click where the grace note goes (its pitch). Click again to add more before the same note.');
+          }
           if (tool.kind === 'mark' && isClefMark(tool.sym)) return clefChange(ii);
           sel = sel && sel.si === si && sel.ii === ii ? null : { si, ii };
           selMark = null;
@@ -1536,6 +1543,18 @@ function render() {
           if (!stave.keyAcc.length) delete stave.keyAcc;
         });
         toast(had && had.a === a ? `${'CDEFGAB'[letter]} taken out of the key signature.` : `Every ${'CDEFGAB'[letter]} on this stave is now ${sym.n.toLowerCase()} (until an accidental in a bar says otherwise).`);
+      };
+      // a grace note at the pitch clicked, before the note chosen first (it follows the key; Live code can give it an accidental)
+      const graceTap = step => {
+        const t = tool.target;
+        if (!t || t.si !== si || !stave.items[t.ii]) return toast('First click the note the grace note leads into.');
+        const it = stave.items[t.ii], p = stepToPitch(clefs[t.ii], step), letter = ((p % 7) + 7) % 7, midi = 12 * (Math.floor(p / 7) + 1) + SEMIS[letter] + keyAlterOf(stave, letter);
+        commit(() => {
+          const had = stave.marks.find(m => m.d === 'grace' && m.a === it.id);
+          if (had) { if (had.gp.length < 8) { had.gp.push(p); had.gm.push(midi); } had.var = tool.var; }
+          else stave.marks.push({ d: 'grace', a: it.id, var: tool.var, gp: [p], gm: [midi] });
+        });
+        sel = { si, ii: t.ii }; render();
       };
       const nearestNote = p => {
         let best = -1, bd = 70;
@@ -1656,6 +1675,13 @@ function render() {
       };
       const showGhost = e => {
         ghost.innerHTML = '';
+        if (tool.kind === 'grace') {
+          // the grace notes as they will be, with one more at the pitch under the pointer
+          const t = tool.target;
+          if (!t || t.si !== si || e.target.closest('.item, .mark') || !stave.items[t.ii]) return;
+          const id = stave.items[t.ii].id, had = stave.marks.find(m => m.d === 'grace' && m.a === id);
+          return NATIVE.grace.draw(ghost, { d: 'grace', a: id, var: tool.var, gp: [...(had?.gp || []), stepToPitch(clefs[t.ii], stepAt(e))] }, E);
+        }
         if (tool.kind === 'erase' || tool.kind === 'beam' || e.target.closest('.item, .mark')) return;
         if (tool.kind === 'stave') return;
         if (tool.kind === 'mark' && tool.sym.u && fileOf(tool.sym.u) in ACCIDENTAL && !isTab(stave) && !isPercStave(stave) && svgPoint(e).x < L.musicStart) {
@@ -1689,6 +1715,7 @@ function render() {
         if (!down) return;
         down = false;
         if (tool.kind === 'erase' || tool.kind === 'beam' || e.target.closest('.item, .mark')) return;
+        if (tool.kind === 'grace') return graceTap(stepAt(e));
         if (tool.kind === 'stave') { sel = selMark = null; return commit(() => tool.apply(stave)); }
         if (tool.kind === 'mark' && (tool.sym.d === 'repStart' || tool.sym.d === 'repEnd')) {
           // repeats at the very start/end of a line use the stave's own start/end barline
@@ -1943,6 +1970,7 @@ function buildLibrary() {
           setTool({ ...t, btn: b, ...(t.sym ? { sym: { ...t.sym, n: name } } : {}) });
           if (matchMedia('(max-width: 900px)').matches) document.getElementById('library').classList.remove('open');
           if (t.kind === 'stave') toast('Now tap the stave to apply it.');
+          if (t.kind === 'grace') toast('Click the note the grace note leads into.');
           return;
         }
         if (tool.kind === 'mark' && tool.btn === b) return setTool({ kind: 'note', dur: 'quarter' });
