@@ -604,25 +604,43 @@ const NATIVE = {
   clefAt: { anchor: 'note', draw(g, m, E) {
     // a clef change: a full-size clef (as at the start of the stave) just before the note it starts from
     const i = E.idx(m), c = CLEFS[m.var]; if (i < 0 || !c) return null;
-    const x = m.after ? E.note(i).x + 16 : E.note(i).x - 46 - (E.graceRoom.get(m.a) || 0);
+    const x = m.after ? E.note(i).x + 16 : E.note(i).x - 46 - (E.graceRoom.get(m.a) || 0) - keyAtWidth(E.stave, i);
     txt(g, x, yOf(c.at), c.glyph, { font: 'Noto Music', size: 52, italic: false, bold: false, anchor: 'start' });
     return box(x - 2, yOf(-3), x + 34, yOf(11));
+  } },
+  keyAt: { anchor: 'note', draw(g, m, E) {
+    // a key change: naturals for the old key's sharps or flats that go, then the new key, just before its note
+    const i = E.idx(m); if (i < 0) return null;
+    const ks = keysOf(E.stave), syms = keyChangeSyms(i > 0 ? ks[i - 1].key || 0 : E.stave.key || 0, +m.var || 0, E.clefs[i]);
+    const x0 = E.note(i).x - keyAtWidth(E.stave, i) - (E.graceRoom.get(m.a) || 0);
+    syms.forEach((k, j) => txt(g, x0 + j * 10, yOf(k.s) + (k.a > 0 ? 7 : 3), KEY_GLYPH[k.a], { font: 'Noto Music', size: 32, italic: false, bold: false, anchor: 'start' }));
+    return box(x0 - 2, yOf(-2), x0 + syms.length * 10 + 2, yOf(10));
   } },
   grace: { anchor: 'note', draw(g, m, E) {
     // grace notes: small notes just before their note (gp: their pitches, gm: as MIDI), slashed when crushed in (acciaccatura)
     const i = E.idx(m); if (i < 0 || !m.gp?.length) return null;
     const n = E.note(i), k = 0.62, cnt = m.gp.length, st = { ...E.stave, clef: E.clefs[i] }, dur = cnt > 1 ? 'sixteenth' : 'eighth';
     let x0 = Infinity, top = Infinity, bot = -Infinity;
+    const heads = [];
     m.gp.forEach((p, j) => {
       const s = pitchToStep(st.clef, p), gx = n.x - 18 - (cnt - 1 - j) * 13, y = yOf(s), letter = ((p % 7) + 7) % 7;
       const gg = el('g', { transform: `translate(${gx} ${y}) scale(${k}) translate(${-gx} ${-y})` }, g);
-      drawNote(gg, dur, gx, [s]);
+      drawNote(gg, dur, gx, [s], cnt > 1, null, 'u');  // a group's stems and beams are drawn below, joined
       const alter = m.gm?.[j] != null ? m.gm[j] - (12 * (Math.floor(p / 7) + 1) + SEMIS[letter]) : null;
-      if (alter != null && alter !== keyAlterOf(st, letter)) txt(g, gx - 9, y + 4, { 2: '\u{1D12A}', 1: '\u266F', 0: '\u266E', '-1': '\u266D', '-2': '\u{1D12B}' }[alter] || '', { font: 'Noto Music', size: 15, italic: false, bold: false });
-      const { up, len } = stemOf([s], durOf(dur)), sx = gx + (up ? 6.8 : -6.8) * k, tip = y + (up ? -len : len) * k;
-      if (m.var === 'acc' && j === 0) line(g, sx - 5, (y + tip) / 2 + (up ? 4 : -4), sx + 6, (y + tip) / 2 + (up ? -4 : 4), 1.2);
+      if (alter != null && alter !== keyAlterOf(keysOf(E.stave)[i], letter)) txt(g, gx - 9, y + 4, { 2: '\u{1D12A}', 1: '\u266F', 0: '\u266E', '-1': '\u266D', '-2': '\u{1D12B}' }[alter] || '', { font: 'Noto Music', size: 15, italic: false, bold: false });
+      const { len } = stemOf([s], durOf(dur), 'u'), sx = gx + 6.8 * k, tip = y - len * k;
+      if (m.var === 'acc' && j === 0 && cnt === 1) line(g, sx - 5, (y + tip) / 2 + 4, sx + 6, (y + tip) / 2 - 4, 1.2);
+      heads.push({ sx, y });
       x0 = Math.min(x0, gx - 10); top = Math.min(top, y - 6, tip); bot = Math.max(bot, y + 6, tip);
     });
+    if (cnt > 1) {
+      // a group of grace notes: stems up to two straight beams (semiquavers), clear of the highest head
+      const by = Math.min(...heads.map(h => h.y)) - 30 * k, A = heads[0], B = heads[heads.length - 1];
+      for (const h of heads) line(g, h.sx, h.y - 2, h.sx, by, 1.2);
+      for (let b = 0; b < 2; b++) el('path', { d: `M${A.sx - 0.6} ${by + b * 5} L${B.sx + 0.6} ${by + b * 5} L${B.sx + 0.6} ${by + b * 5 + 3} L${A.sx - 0.6} ${by + b * 5 + 3}Z`, fill: 'currentColor' }, g);
+      if (m.var === 'acc') line(g, A.sx - 5, by + 14, A.sx + 7, by + 2, 1.2);
+      top = Math.min(top, by);
+    }
     return box(x0, top, n.x - 10, bot);
   } },
   stringNo: { anchor: 'note', draw(g, m, E) {
@@ -1118,7 +1136,13 @@ const gk = t => t.toFixed(6);
 // room a note's grace notes need in front of it
 const graceRoom = st => new Map(st.marks.filter(m => m.d === 'grace' && m.gp?.length).map(m => [m.a, 13 * m.gp.length + 8]));
 // room in front of a note for its grace notes and a clef change
-const frontRoom = st => { const r = graceRoom(st); for (const m of st.marks) if (m.d === 'clefAt' && !m.after) r.set(m.a, (r.get(m.a) || 0) + 46); return r; };
+const frontRoom = st => { const r = graceRoom(st), idx = new Map(st.items.map((it, i) => [it.id, i]));
+  for (const m of st.marks) if (m.d === 'clefAt' && !m.after) r.set(m.a, (r.get(m.a) || 0) + 46);
+  for (const m of st.marks) if (m.d === 'keyAt' && idx.has(m.a)) r.set(m.a, (r.get(m.a) || 0) + keyAtWidth(st, idx.get(m.a)));
+  const accN = new Map();  // a chord's accidentals stack leftwards in columns: room for the extra columns
+  for (const m of st.marks) if (m.u && fileOf(m.u) in ACCIDENTAL && idx.has(m.a)) accN.set(m.a, (accN.get(m.a) || 0) + 1);
+  for (const [a, n] of accN) if (n > 1) r.set(a, (r.get(a) || 0) + Math.min(3, n - 1) * 11);
+  return r; };
 // room after a note for a clef that follows it at the end of a stave
 const backRoom = st => new Map(st.marks.filter(m => m.d === 'clefAt' && m.after).map(m => [m.a, 46]));
 function barGrid(staves) {
@@ -1231,20 +1255,36 @@ const isTab = st => st.lines === 6;
 // sounding MIDI numbers of every note as written (key signature, accidentals to the end of the bar)
 // the alteration a stave's key gives a letter: an accidental put in its key signature, else the Key dropdown's
 const keyAlterOf = (st, letter) => { const k = (st.keyAcc || []).find(k => k.l === letter); return k ? k.a : keyAlter(st.key || 0, letter); };
+// the key in force at each item: the stave's own, then any key change (a keyAt mark) from its note on
+const keysOf = st => {
+  const at = new Map((st.marks || []).filter(m => m.d === 'keyAt').map(m => [m.a, +m.var || 0]));
+  let cur = st;
+  return st.items.map(it => (cur = at.has(it.id) ? { key: at.get(it.id) } : cur));
+};
+// what a key change draws: naturals cancelling the old key's sharps or flats that go, then the new key
+function keyChangeSyms(oldK, newK, clef) {
+  const ks = KEY_STEPS[clef] || KEY_STEPS.treble, out = [];
+  const drop = newK === 0 || Math.sign(newK) !== Math.sign(oldK) ? 0 : Math.abs(newK);
+  for (let i = drop; i < Math.abs(oldK); i++) out.push({ s: ks[oldK > 0 ? 0 : 1][i], a: 0 });
+  for (let i = 0; i < Math.abs(newK); i++) out.push({ s: ks[newK > 0 ? 0 : 1][i], a: Math.sign(newK) });
+  return out;
+}
+const keyAtWidth = (st, i) => { const m = st.marks.find(m => m.d === 'keyAt' && m.a === st.items[i]?.id); if (!m) return 0;
+  const ks = keysOf(st); return keyChangeSyms(i > 0 ? ks[i - 1].key || 0 : st.key || 0, +m.var || 0, 'treble').length * 10 + 10; };
 const KEY_GLYPH = { 2: '\u{1D12A}', 1: '\u266F', 0: '\u266E', '-1': '\u266D', '-2': '\u{1D12B}' };
 const PLAIN_ACC = /^Music-(sharp|flat|natural|doubleflat|doublesharp3)\.svg$/;
 function writtenMidis(st) {
   const [n, d] = st.time.split('/').map(Number), cap = n / d, accs = {};
   for (const m of st.marks || []) if (m.u && fileOf(m.u) in ACCIDENTAL) (accs[m.a] = accs[m.a] || []).push({ pi: m.pi || 0, alter: ACCIDENTAL[fileOf(m.u)] });
   let carry = {}, fill = 0;
-  const tup = tupletScales(st), tab = isTab(st);
+  const tup = tupletScales(st), tab = isTab(st), ks = keysOf(st);
   return st.items.map((it, ii) => {
     let out = [];
     if (it.kind === 'note') out = pitchesOf(it).map((p, pi) => {
       const letter = ((p % 7) + 7) % 7, acc = accs[it.id]?.find(a => a.pi === pi);
       if (acc && tab) return 12 * (Math.floor(p / 7) + 1) + SEMIS[letter] + acc.alter;  // a tab fret is exact: its accidental is its own and never carries
       if (acc) carry[p] = acc.alter;
-      return 12 * (Math.floor(p / 7) + 1) + SEMIS[letter] + (p in carry ? carry[p] : keyAlterOf(st, letter));
+      return 12 * (Math.floor(p / 7) + 1) + SEMIS[letter] + (p in carry ? carry[p] : keyAlterOf(ks[ii], letter));
     });
     fill += it.dur === 'measure' ? cap : itemVal(it) * tup[ii];
     if (fill >= cap - 1e-9) { fill = 0; carry = {}; }
@@ -1530,6 +1570,22 @@ function render() {
         });
       });
 
+      // accidentals on one chord stack in columns leftwards, so they never sit on top of each other; heads pushed left by a second push them too
+      const accCol = new Map(), byNote = new Map();
+      for (const m of stave.marks) if (m.u && fileOf(m.u) in ACCIDENTAL && m.a != null) (byNote.get(m.a) || byNote.set(m.a, []).get(m.a)).push(m);
+      for (const [a, ms] of byNote) {
+        const ii = idOf.get(a); if (ii == null || stave.items[ii].kind !== 'note' || isTab(stave)) continue;
+        const steps = pitchesOf(stave.items[ii]).map(p => pitchToStep(clefs[ii], p)), srt = [...steps].sort((x, y) => x - y);
+        const pushed = !E.note(ii).up && srt.some((v, k) => k && v - srt[k - 1] === 1) ? 13.6 : 0;
+        const cols = [];
+        [...ms].sort((x, y) => (steps[x.pi || 0] ?? 0) - (steps[y.pi || 0] ?? 0)).forEach(m => {
+          const s0 = steps[m.pi || 0] ?? 0;
+          let c = 0;
+          while (cols[c]?.some(v => Math.abs(v - s0) < 6)) c++;
+          (cols[c] = cols[c] || []).push(s0);
+          if (c || pushed) accCol.set(m, c * 11 + pushed);
+        });
+      }
       // Library symbols: each one is placed by its notation rule (RULES), anchored to a note/rest, a barline or the stave start
       const ctxFor = (m, r) => {
         if (r.anchor === 'barline' || r.anchor === 'staffStart') {
@@ -1540,7 +1596,7 @@ function render() {
         const ii = m.a != null ? stave.items.findIndex(it => it.id === m.a) : -1;
         if (ii < 0) return { ax: m.x ?? 80, noteY: yOf(4), noteTop: yOf(0), noteBot: yOf(8), stemUp: false, nextX: (m.x ?? 80) + 60 };
         const n = E.note(ii), nextX = L.items[ii + 1]?.x ?? n.x + 60;
-        return { ax: n.x, noteY: n.ys[m.pi] ?? n.y, stemUp: n.up, nextX, noteTop: n.top, noteBot: n.bot };
+        return { ax: n.x - (accCol.get(m) || 0), noteY: n.ys[m.pi] ?? n.y, stemUp: n.up, nextX, noteTop: n.top, noteBot: n.bot };
       };
       // where a tap or drag attaches a symbol
       // a library clef put on note `at` (after the first): a clef change from that note on
@@ -1574,7 +1630,7 @@ function render() {
       const graceTap = step => {
         const t = tool.target;
         if (!t || t.si !== si || !stave.items[t.ii]) return toast('First click the note the grace note leads into.');
-        const it = stave.items[t.ii], p = stepToPitch(clefs[t.ii], step), letter = ((p % 7) + 7) % 7, midi = 12 * (Math.floor(p / 7) + 1) + SEMIS[letter] + keyAlterOf(stave, letter);
+        const it = stave.items[t.ii], p = stepToPitch(clefs[t.ii], step), letter = ((p % 7) + 7) % 7, midi = 12 * (Math.floor(p / 7) + 1) + SEMIS[letter] + keyAlterOf(keysOf(stave)[t.ii], letter);
         commit(() => {
           const had = stave.marks.find(m => m.d === 'grace' && m.a === it.id);
           if (had) { if (had.gp.length < 8) { had.gp.push(p); had.gm.push(midi); } had.var = tool.var; }
@@ -2407,9 +2463,10 @@ function staveBars(st, spw, level0) {
 
   // pitches: key signature, accidentals carried to the end of the bar, clef and ottava shifts
   let carry = {};
+  const keyAt = keysOf(st);
   const midiOf = (p, ii, alterOverride) => {
     const letter = ((p % 7) + 7) % 7;
-    const alter = alterOverride ?? (p in carry ? carry[p] : keyAlterOf(st, letter));
+    const alter = alterOverride ?? (p in carry ? carry[p] : keyAlterOf(keyAt[ii], letter));
     return 12 * (Math.floor(p / 7) + 1) + SEMIS[letter] + alter + shift[ii];
   };
   // time of each item (tuplets squeeze, fermatas and caesuras stretch) and the bar it sits in, split like the layout does
@@ -2980,6 +3037,7 @@ const LANG = (() => {
           else if ((m = t.match(/^MM\((N[12])(\.?)\)=(\d{2,3})$/))) pending.push(nat('metronome', { unit: m[1] === 'N2' ? 'half' : 'quarter', ...(m[2] ? { dotted: true } : {}), bpm: Math.max(10, Math.min(400, +m[3])) }));
           else if (own(SOLO, t)) pending.push(SOLO[t]);
           else if ((m = t.match(/^CL\((TR|AL|TN|BS)\)$/u))) pending.push(nat('clefAt', { var: BASE_CLEFS[m[1] + '$'] }));
+          else if ((m = t.match(/^KEY\((-?[0-7])\)$/u))) pending.push(nat('keyAt', { var: m[1] }));
           else if ((m = t.match(/^(D?)NIE\((o|ø|n)\)$/u))) pending.push({ ...SOLO.NIE, var: m[2] + (m[1] ? ' dal' : ' al') });
           else if ((m = t.match(/^TXT\((.+)\)$/u))) { const w = m[1].replace(/_/g, ' ').slice(0, 60); pending.push({ t: w, n: w }); }  // text on the next note; _ for spaces
           else if ((m = t.match(/^(GR|AP)\(([^)]+)\)$/u))) { const g = readGrace(m[1], m[2], st.key || 0); if (!g) fail(t); pending.push(g); }
@@ -3064,6 +3122,7 @@ const LANG = (() => {
           links[i].push(w + (m.span != null && m.span !== NATIVE[m.d].span ? `(${m.span})` : ''));
         } else if (m.d === 'grace' && m.gp?.length) before[i].push(writeGrace(m, st.key || 0));
         else if (m.d === 'clefAt') before[i + (m.after ? 1 : 0)].push(`CL(${Object.keys(BASE_CLEFS).find(c => BASE_CLEFS[c] === m.var).slice(0, 2)})`);
+        else if (m.d === 'keyAt') before[i].push(`KEY(${+m.var || 0})`);
         else if (m.d === 'metronome') before[i].push(`MM(N${m.unit === 'half' ? 2 : 1}${m.dotted ? '.' : ''})=${m.bpm || 120}`);
         else if ((c = codeOf(MODS, m))) mods[i].push({ c, pi: ACCS.has(c) ? m.pi || 0 : 0 });
         else if (isNiente(m) && m.var && m.var !== 'o al') { const { sign, dir } = nienteOf(m); before[i].push(`${dir === 'dal' ? 'D' : ''}NIE(${sign})`); }
@@ -3267,7 +3326,7 @@ function readMusicXML(text) {
 
     // second pass: the notes, one track per staff and voice
     const staffs = {}, tracks = new Map(), pendDyn = {}, wedges = {};
-    let key = null, time = null, timeSym = null, nStaves = 1;
+    let key = null, keyNow = null, time = null, timeSym = null, nStaves = 1;
     const staffOf = n => staffs[n] || (staffs[n] = { cur: { clef: 'treble', clefVar: null }, first: null, tab: false, tuning: null, perc: false });
     const pedals = {}, pendText = {};  // staff -> pedal waiting for its notes; words waiting for the next note
     const ottavas = {};  // staff -> the 8va/8vb line in force: { k octaves, v sign, starts: track -> first item, ends }
@@ -3320,7 +3379,7 @@ function readMusicXML(text) {
           div2 = +val(ch, 'divisions') || div2;
           nStaves = Math.max(nStaves, +val(ch, 'staves') || 1);
           const k = kid(ch, 'key');
-          if (k && key == null && val(k, 'fifths') != null) key = Math.max(-7, Math.min(7, Math.round(+val(k, 'fifths') || 0)));
+          if (k && val(k, 'fifths') != null) { keyNow = Math.max(-7, Math.min(7, Math.round(+val(k, 'fifths') || 0))); if (key == null) key = keyNow; }
           const t = kid(ch, 'time');
           if (t && time == null && val(t, 'beats')) {
             const n = val(t, 'beats').split('+').reduce((s, v) => s + (+v || 0), 0), d = +val(t, 'beat-type') || 4;
@@ -3469,6 +3528,8 @@ function readMusicXML(text) {
             if (c !== was) t.marks.push({ d: 'clefAt', a: x.item.id, var: c });
             t.clef = c;
           }
+          if (x.item.kind === 'note' && !s.perc && !s.tab && keyNow != null && keyNow !== (t.key ?? key)) { t.marks.push({ d: 'keyAt', a: x.item.id, var: String(keyNow) }); }
+          if (x.item.kind === 'note') t.key = keyNow ?? key;
           for (const sl of kids(nots, 'slur')) {
             const n = sl.getAttribute('number') || '1';
             if (sl.getAttribute('type') === 'start') t.slurs[n] = startIdx;
