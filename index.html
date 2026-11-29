@@ -2434,6 +2434,39 @@ function stopPlayback() {
   b.textContent = '▶ Play'; b.classList.remove('on');
   document.getElementById('findPlaying').hidden = true;
 }
+// Real instrument recordings for the staves' Sounds: the FluidR3 General MIDI soundfont, one file per instrument with every note
+// A0-C8, fetched the first time a stave plays as that instrument (only its notes are read out of it; nothing in it is run)
+const SAMPLE_FILE = { piano: 'acoustic_grand_piano', organ: 'church_organ', guitar: 'acoustic_guitar_nylon', bass: 'acoustic_bass', harp: 'orchestral_harp',
+  violin: 'violin', viola: 'viola', cello: 'cello', flute: 'flute', clarinet: 'clarinet', trumpet: 'trumpet' };
+const sampleSets = {}, sampleBufs = new Map(), sampleTried = new Set();  // sampleTried: 'sound:midi' already fetched (or given up on)  // sound -> Promise of Map(midi -> base64 mp3), or null if it could not load; 'sound:midi' -> AudioBuffer
+const SAMPLE_NOTE = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+function loadSampleSet(sound) {
+  return sampleSets[sound] = sampleSets[sound] || fetch(`https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/${SAMPLE_FILE[sound]}-mp3.js`)
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+    .then(t => {
+      const map = new Map();
+      for (const [, l, o, b64] of t.matchAll(/"([A-G]b?)(-?\d)":\s*"data:audio\/(?:mp3|mpeg);base64,([A-Za-z0-9+/=]+)"/g)) map.set(12 * (+o + 1) + SAMPLE_NOTE.indexOf(l), b64);
+      return map.size ? map : null;
+    }).catch(() => null);
+}
+// the recorded note nearest a pitch (it is tuned the rest of the way when played)
+const nearestSample = (map, midi) => { const m = Math.round(midi); if (map.has(m)) return m; let best = null; for (const k of map.keys()) if (best == null || Math.abs(k - m) < Math.abs(best - m)) best = k; return best; };
+// fetch and decode every recorded note the piece needs; resolves once all are ready (or have failed, so the synth plays those)
+async function prepareSamples(needs) {
+  const dec = new OfflineAudioContext(1, 1, 44100);
+  for (const [sound, midis] of needs) for (const m of midis) sampleTried.add(sound + ':' + Math.round(m));
+  await Promise.all([...needs].map(async ([sound, midis]) => {
+    const map = await loadSampleSet(sound);
+    if (!map) return;
+    await Promise.all([...new Set([...midis].map(m => nearestSample(map, m)))].map(async k => {
+      const key = sound + ':' + k;
+      if (sampleBufs.has(key) || k == null) return;
+      try { const bin = atob(map.get(k)), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); const buf = await dec.decodeAudioData(bytes.buffer), d = buf.getChannelData(0); let peak = 1e-4; for (let i = 0; i < d.length; i += 4) peak = Math.max(peak, Math.abs(d[i])); buf.norm = 0.45 / peak; sampleBufs.set(key, buf); }  // every recording brought to the same peak
+      catch { sampleBufs.set(key, null); }
+    }));
+  }));
+}
+let preparing = false;
 function startPlayback() {
   if (player) return stopPlayback();
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -2441,6 +2474,22 @@ function startPlayback() {
   // tempo from the first metronome mark, else 100 crotchets a minute
   const { beat, bpm } = tempo();
   let spw = 60 / bpm / beat;
+  // the recorded notes this piece needs, by instrument; fetch them first if any are missing
+  const needs = new Map();
+  for (const bar of scoreBars(spw)) for (const v of bar.voices) for (const e of v.bar.events) for (const so of e.sounds) {
+    if (!so.inst || !SAMPLE_FILE[so.inst]) continue;
+    const set = needs.get(so.inst) || new Set();
+    set.add(so.midi); (so.orn || []).forEach(n => set.add(n.midi));
+    needs.set(so.inst, set);
+  }
+  const missing = [...needs].some(([sound, ms]) => [...ms].some(m => !sampleTried.has(sound + ':' + Math.round(m))));
+  if (missing && !preparing) {
+    preparing = true;
+    toast('Loading instrument sounds…');
+    prepareSamples(needs).then(() => { preparing = false; document.getElementById('toast').style.display = 'none'; startPlayback(); });
+    return;
+  }
+  if (preparing) return;
   const ctx = new AC(), out = ctx.createDynamicsCompressor(), master = ctx.createGain();
   master.gain.value = 0.35; master.connect(out); out.connect(ctx.destination);
   player = { ctx, timers: [] };
@@ -2464,6 +2513,26 @@ function startPlayback() {
       g.gain.setValueAtTime(vol * 2.2, at); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.18);
       src.start(at); src.stop(at + 0.2);
       return;
+    }
+    if (o.inst && SAMPLE_FILE[o.inst] && sampleSets[o.inst]) {
+      // a real recording of the instrument, tuned to the note and cut off when the note ends
+      const map = sampleBufs, k = [...map.keys()].filter(x => x.startsWith(o.inst + ':') && map.get(x)).map(x => +x.split(':')[1]).reduce((b, x) => b == null || Math.abs(x - midi) < Math.abs(b - midi) ? x : b, null);
+      const buf = k != null && map.get(o.inst + ':' + k);
+      if (buf) {
+        const src = ctx.createBufferSource(), rel = 0.08, v = Math.min(3, vol / loudness(f) * 2.8 * (buf.norm || 1));
+        src.buffer = buf; src.playbackRate.value = 2 ** ((midi - k) / 12);
+        if (o.glideTo != null) src.playbackRate.exponentialRampToValueAtTime(2 ** ((o.glideTo - k) / 12), end);
+        let tail = g;
+        if (o.muted) { const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1100; g.connect(lp); tail = lp; }
+        src.connect(g); tail.connect(master);
+        g.gain.setValueAtTime(0, at);
+        if (o.fade === 'in') { g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(v, end); }
+        else if (o.fade === 'out') { g.gain.linearRampToValueAtTime(v, at + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, end); }
+        else { g.gain.linearRampToValueAtTime(v, at + 0.005); g.gain.setValueAtTime(v, end); }
+        g.gain.exponentialRampToValueAtTime(0.0001, end + rel);
+        src.start(at); src.stop(end + rel + 0.02);
+        return;
+      }
     }
     if (o.inst && own(SOUNDS, o.inst) && o.inst !== 'basic') return instVoice(ctx, master, o.inst, midi, at, end, vol, o.fade);
     const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), g2 = ctx.createGain();
