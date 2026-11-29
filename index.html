@@ -832,7 +832,28 @@ SYMBOL_GROUPS.push(
 
 const newStave = from => ({ clef: from?.clef || 'treble', key: from?.key || 0, time: from?.time || '4/4', startRepeat: false, end: 'single', ...(from?.sound ? { sound: from.sound } : {}), items: [], marks: [] });
 // what a stave can be played as (Sound in its header); 'basic' is the app's original simple synth
-const SOUNDS = { basic: 'Basic synth', piano: 'Piano', organ: 'Organ', guitar: 'Guitar', bass: 'Bass guitar', harp: 'Harp', violin: 'Violin', viola: 'Viola', cello: 'Cello', flute: 'Flute', clarinet: 'Clarinet', trumpet: 'Trumpet' };
+const SOUNDS_SYNTH = { piano: 1, organ: 1, guitar: 1, bass: 1, harp: 1, violin: 1, viola: 1, cello: 1, flute: 1, clarinet: 1, trumpet: 1 };  // the sounds with a synthesized voice of their own
+// what a stave can be played as (Sound in its header): the 128 General MIDI instruments by family, as recordings (keys kept short for the
+// first dozen, which older scores and SND(...) codes use); 'basic' is the app's original simple synth. [key, name, soundfont file]
+const SOUND_GROUPS = [
+  ["Pianos", [["piano", "Grand piano", "acoustic_grand_piano"], ["bright_acoustic_piano", "Bright piano", "bright_acoustic_piano"], ["electric_grand_piano", "Electric grand piano", "electric_grand_piano"], ["honkytonk_piano", "Honky-tonk piano", "honkytonk_piano"], ["electric_piano_1", "Electric piano 1", "electric_piano_1"], ["electric_piano_2", "Electric piano 2", "electric_piano_2"], ["harpsichord", "Harpsichord", "harpsichord"], ["clavinet", "Clavinet", "clavinet"]]],
+  ["Tuned percussion", [["celesta", "Celesta", "celesta"], ["glockenspiel", "Glockenspiel", "glockenspiel"], ["music_box", "Music box", "music_box"], ["vibraphone", "Vibraphone", "vibraphone"], ["marimba", "Marimba", "marimba"], ["xylophone", "Xylophone", "xylophone"], ["tubular_bells", "Tubular bells", "tubular_bells"], ["dulcimer", "Dulcimer", "dulcimer"], ["timpani", "Timpani", "timpani"], ["steel_drums", "Steel drums", "steel_drums"], ["kalimba", "Kalimba", "kalimba"], ["tinkle_bell", "Tinkle bell", "tinkle_bell"]]],
+  ["Organs and accordions", [["organ", "Church organ", "church_organ"], ["drawbar_organ", "Drawbar organ", "drawbar_organ"], ["percussive_organ", "Percussive organ", "percussive_organ"], ["rock_organ", "Rock organ", "rock_organ"], ["reed_organ", "Reed organ", "reed_organ"], ["accordion", "Accordion", "accordion"], ["tango_accordion", "Tango accordion", "tango_accordion"], ["harmonica", "Harmonica", "harmonica"]]],
+  ["Guitars", [["guitar", "Nylon guitar", "acoustic_guitar_nylon"], ["acoustic_guitar_steel", "Steel-string guitar", "acoustic_guitar_steel"], ["electric_guitar_clean", "Electric guitar", "electric_guitar_clean"], ["electric_guitar_jazz", "Electric guitar (jazz)", "electric_guitar_jazz"], ["electric_guitar_muted", "Electric guitar (muted)", "electric_guitar_muted"], ["overdriven_guitar", "Overdriven guitar", "overdriven_guitar"], ["distortion_guitar", "Distortion guitar", "distortion_guitar"], ["guitar_harmonics", "Guitar harmonics", "guitar_harmonics"], ["banjo", "Banjo", "banjo"], ["sitar", "Sitar", "sitar"], ["shamisen", "Shamisen", "shamisen"], ["koto", "Koto", "koto"], ["harp", "Harp", "orchestral_harp"]]],
+  ["Basses", [["bass", "Acoustic bass", "acoustic_bass"], ["electric_bass_finger", "Electric bass (finger)", "electric_bass_finger"], ["electric_bass_pick", "Electric bass (pick)", "electric_bass_pick"], ["fretless_bass", "Fretless bass", "fretless_bass"], ["slap_bass_1", "Slap bass 1", "slap_bass_1"], ["slap_bass_2", "Slap bass 2", "slap_bass_2"], ["synth_bass_1", "Synth bass 1", "synth_bass_1"], ["synth_bass_2", "Synth bass 2", "synth_bass_2"]]],
+  ["Strings", [["violin", "Violin", "violin"], ["viola", "Viola", "viola"], ["cello", "Cello", "cello"], ["contrabass", "Double bass", "contrabass"], ["fiddle", "Fiddle", "fiddle"], ["tremolo_strings", "Tremolo strings", "tremolo_strings"], ["pizzicato_strings", "Pizzicato strings", "pizzicato_strings"], ["string_ensemble_1", "String ensemble 1", "string_ensemble_1"], ["string_ensemble_2", "String ensemble 2", "string_ensemble_2"], ["synth_strings_1", "Synth strings 1", "synth_strings_1"], ["synth_strings_2", "Synth strings 2", "synth_strings_2"]]],
+  ["Voices", [["choir_aahs", "Choir (aah)", "choir_aahs"], ["voice_oohs", "Voice (ooh)", "voice_oohs"], ["synth_choir", "Synth choir", "synth_choir"], ["orchestra_hit", "Orchestra hit", "orchestra_hit"]]],
+  ["Brass", [["trumpet", "Trumpet", "trumpet"], ["muted_trumpet", "Muted trumpet", "muted_trumpet"], ["trombone", "Trombone", "trombone"], ["tuba", "Tuba", "tuba"], ["french_horn", "French horn", "french_horn"], ["brass_section", "Brass section", "brass_section"], ["synth_brass_1", "Synth brass 1", "synth_brass_1"], ["synth_brass_2", "Synth brass 2", "synth_brass_2"]]],
+  ["Woodwind", [["piccolo", "Piccolo", "piccolo"], ["flute", "Flute", "flute"], ["recorder", "Recorder", "recorder"], ["pan_flute", "Pan flute", "pan_flute"], ["blown_bottle", "Blown bottle", "blown_bottle"], ["shakuhachi", "Shakuhachi", "shakuhachi"], ["whistle", "Whistle", "whistle"], ["ocarina", "Ocarina", "ocarina"], ["oboe", "Oboe", "oboe"], ["english_horn", "Cor anglais", "english_horn"], ["clarinet", "Clarinet", "clarinet"], ["bassoon", "Bassoon", "bassoon"], ["soprano_sax", "Soprano sax", "soprano_sax"], ["alto_sax", "Alto sax", "alto_sax"], ["tenor_sax", "Tenor sax", "tenor_sax"], ["baritone_sax", "Baritone sax", "baritone_sax"], ["bagpipe", "Bagpipe", "bagpipe"], ["shanai", "Shehnai", "shanai"]]],
+  ["Synth leads", [["lead_1_square", "Square lead", "lead_1_square"], ["lead_2_sawtooth", "Sawtooth lead", "lead_2_sawtooth"], ["lead_3_calliope", "Calliope lead", "lead_3_calliope"], ["lead_4_chiff", "Chiff lead", "lead_4_chiff"], ["lead_5_charang", "Charang lead", "lead_5_charang"], ["lead_6_voice", "Voice lead", "lead_6_voice"], ["lead_7_fifths", "Fifths lead", "lead_7_fifths"], ["lead_8_bass__lead", "Bass and lead", "lead_8_bass__lead"]]],
+  ["Synth pads", [["pad_1_new_age", "New age pad", "pad_1_new_age"], ["pad_2_warm", "Warm pad", "pad_2_warm"], ["pad_3_polysynth", "Polysynth pad", "pad_3_polysynth"], ["pad_4_choir", "Choir pad", "pad_4_choir"], ["pad_5_bowed", "Bowed pad", "pad_5_bowed"], ["pad_6_metallic", "Metallic pad", "pad_6_metallic"], ["pad_7_halo", "Halo pad", "pad_7_halo"], ["pad_8_sweep", "Sweep pad", "pad_8_sweep"]]],
+  ["Effects", [["fx_1_rain", "Rain", "fx_1_rain"], ["fx_2_soundtrack", "Soundtrack", "fx_2_soundtrack"], ["fx_3_crystal", "Crystal", "fx_3_crystal"], ["fx_4_atmosphere", "Atmosphere", "fx_4_atmosphere"], ["fx_5_brightness", "Brightness", "fx_5_brightness"], ["fx_6_goblins", "Goblins", "fx_6_goblins"], ["fx_7_echoes", "Echoes", "fx_7_echoes"], ["fx_8_scifi", "Sci-fi", "fx_8_scifi"], ["agogo", "Agogo", "agogo"], ["woodblock", "Woodblock", "woodblock"], ["taiko_drum", "Taiko drum", "taiko_drum"], ["melodic_tom", "Melodic tom", "melodic_tom"], ["synth_drum", "Synth drum", "synth_drum"], ["reverse_cymbal", "Reverse cymbal", "reverse_cymbal"], ["guitar_fret_noise", "Guitar fret noise", "guitar_fret_noise"], ["breath_noise", "Breath noise", "breath_noise"], ["seashore", "Seashore", "seashore"], ["bird_tweet", "Bird tweet", "bird_tweet"], ["telephone_ring", "Telephone ring", "telephone_ring"], ["helicopter", "Helicopter", "helicopter"], ["applause", "Applause", "applause"], ["gunshot", "Gunshot", "gunshot"]]]
+];
+const SOUNDS = { basic: 'Basic synth', ...Object.fromEntries(SOUND_GROUPS.flatMap(([, list]) => list.map(([k, n]) => [k, n]))) };
+// the synthesized voice a sound falls back on when its recording cannot load (by family; others use the basic synth)
+const SYNTH_OF = Object.fromEntries(SOUND_GROUPS.flatMap(([g, list]) => list.map(([k]) => [k, k in SOUNDS_SYNTH ? k : {"Pianos": "piano", "Tuned percussion": "piano", "Organs and accordions": "organ", "Guitars": "guitar", "Basses": "bass", "Strings": "violin", "Voices": "flute", "Brass": "trumpet", "Woodwind": "clarinet"}[g] || null])));
+// the Sound menu, grouped by family
+const soundOptions = (cur, extra = '') => extra + `<option value="basic"${cur === 'basic' ? ' selected' : ''}>Basic synth</option>` + SOUND_GROUPS.map(([g, list]) => `<optgroup label="${g}">${list.map(([k, n]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${n}</option>`).join('')}</optgroup>`).join('');
 let state = load() || { staves: [newStave()] };
 let past = [], future = [];
 let tool = { kind: 'note', dur: 'quarter' };
@@ -1366,7 +1387,7 @@ function render() {
         ['custom', tuningId(tuningOf(stave)) ? 'Custom tuning…' : 'Custom: ' + [...tuningOf(stave)].reverse().map(midiName).join(' ')]]), tuningId(tuningOf(stave)) || 'custom')}</select>` : ''}
       <select data-k="startRepeat" aria-label="Start of line">${opts({ false: 'Plain start', true: 'Left repeat' }, String(stave.startRepeat))}</select>
       <select data-k="end" aria-label="End of line">${opts(ENDS, stave.end)}</select>
-      ${isPercStave(stave) ? '' : `<select data-k="sound" aria-label="Played as" title="The instrument this stave is played as">${opts(SOUNDS, stave.sound || 'basic')}</select>`}`;
+      ${isPercStave(stave) ? '' : `<select data-k="sound" aria-label="Played as" title="The instrument this stave is played as">${soundOptions(stave.sound || 'basic')}</select>`}`;
     head.querySelectorAll('select').forEach(s => s.onchange = () => commit(() => {
       const k = s.dataset.k;
       if (k === 'time') {
@@ -2071,7 +2092,7 @@ document.getElementById('clear').onclick = () => { sel = selMark = null; commit(
 function syncSoundAll() {
   const box = document.getElementById('soundAll'), tuned = state.staves.filter(st => !isPercStave(st)), used = new Set(tuned.map(st => st.sound || 'basic'));
   const now = used.size === 1 ? [...used][0] : 'mixed';
-  const html = (now === 'mixed' ? '<option value="mixed">Mixed</option>' : '') + Object.entries(SOUNDS).map(([k, n]) => `<option value="${k}">${n}</option>`).join('');
+  const html = soundOptions(now, now === 'mixed' ? '<option value="mixed">Mixed</option>' : '');
   if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
   box.value = now; box.disabled = !tuned.length;
 }
@@ -2450,8 +2471,7 @@ function togglePause() {
 }
 // Real instrument recordings for the staves' Sounds: the FluidR3 General MIDI soundfont, one file per instrument with every note
 // A0-C8, fetched the first time a stave plays as that instrument (only its notes are read out of it; nothing in it is run)
-const SAMPLE_FILE = { piano: 'acoustic_grand_piano', organ: 'church_organ', guitar: 'acoustic_guitar_nylon', bass: 'acoustic_bass', harp: 'orchestral_harp',
-  violin: 'violin', viola: 'viola', cello: 'cello', flute: 'flute', clarinet: 'clarinet', trumpet: 'trumpet' };
+const SAMPLE_FILE = Object.fromEntries(SOUND_GROUPS.flatMap(([, list]) => list.map(([k, , f]) => [k, f])));
 const sampleSets = {}, sampleBufs = new Map(), sampleTried = new Set();  // sampleTried: 'sound:midi' already fetched (or given up on)  // sound -> Promise of Map(midi -> base64 mp3), or null if it could not load; 'sound:midi' -> AudioBuffer
 const SAMPLE_NOTE = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 function loadSampleSet(sound) {
@@ -2550,7 +2570,7 @@ function startPlayback() {
         return;
       }
     }
-    if (o.inst && own(SOUNDS, o.inst) && o.inst !== 'basic') return instVoice(ctx, master, o.inst, midi, at, end, vol, o.fade);
+    if (o.inst && SYNTH_OF[o.inst]) return instVoice(ctx, master, SYNTH_OF[o.inst], midi, at, end, vol, o.fade);
     const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), g2 = ctx.createGain();
     // small speakers barely play low fundamentals, so low notes get more of the octave-up partial, which they can play
     o1.type = o.harm ? 'sine' : 'triangle'; o2.type = 'sine';
@@ -3439,6 +3459,7 @@ for (const [k, d] of Object.entries(DRUM_KIT)) { const m = 12 * (Math.floor(d.p 
 const INSTRUMENTS = {
   piano: { name: 'Piano', kind: 'keys' },
   ...Object.fromEntries(['GTR', 'DROPD', 'GTR7', 'BASS4', 'BASS5', 'UKE', 'MANDO', 'BANJO'].map(k => [k, { name: TUNINGS[k].name, kind: 'frets', tun: TUNINGS[k].m }])),
+  EGTR: { name: 'Electric guitar', kind: 'frets', tun: TUNINGS.GTR.m },
   VLN: { name: 'Violin', kind: 'bowed', tun: TUNINGS.VLN.m, clef: 'treble' }, VLA: { name: 'Viola', kind: 'bowed', tun: TUNINGS.VLA.m, clef: 'alto' },
   VC: { name: 'Cello', kind: 'bowed', tun: TUNINGS.VC.m, clef: 'bass' },
   drums: { name: 'Drum kit', kind: 'drums' },
@@ -4092,7 +4113,7 @@ function newInstStave() {
   else if (ins.kind === 'bowed') add = [{ ...base(), clef: ins.clef, sound: { VLN: 'violin', VLA: 'viola', VC: 'cello' }[inst.id] }];
   else {
     const [n, u, iw, ih] = SYMBOL_GROUPS.find(g => g.name === 'Clefs').items.find(it => it[0] === 'Tablature');
-    add = [{ ...base(), lines: 6, tuning: [...ins.tun], sound: /^BASS/.test(inst.id) ? 'bass' : 'guitar', marks: [{ u, n, iw, ih, x: 40 }] }];
+    add = [{ ...base(), lines: 6, tuning: [...ins.tun], sound: { BASS4: 'electric_bass_finger', BASS5: 'electric_bass_finger', EGTR: 'electric_guitar_clean', BANJO: 'banjo' }[inst.id] || 'guitar', marks: [{ u, n, iw, ih, x: 40 }] }];
   }
   sel = selMark = null;
   commit(() => { if (blank) state.staves = add; else state.staves.push(...add); });
