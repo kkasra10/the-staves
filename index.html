@@ -284,6 +284,7 @@
   <button class="btn" id="redo" title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
   <button class="btn danger" id="clear" title="Clear all staves">Clear all</button>
   <label class="tempo" title="Play every stave as this instrument; each stave's own Sound setting can still change it afterwards">Sound <select id="soundAll" aria-label="Sound for the whole score"></select></label>
+  <label class="tempo" title="Bar numbers: at the start of each line, over every bar, or none">Bar no. <select id="barNums" aria-label="Bar numbers"><option value="off">Off</option><option value="lines">Each line</option><option value="all">Every bar</option></select></label>
   <button class="btn" id="merge" aria-pressed="false" title="Show the staves as one clean score, without their settings rows">⧉ Merge</button>
   <button class="btn" id="saveFile" title="Download this score as a file">⬇ Save</button>
   <button class="btn" id="exportAudio" title="Download the music as an audio file (WAV), played with the staves' sounds. Only share audio of music you have the rights to.">⬇ Audio</button>
@@ -470,7 +471,7 @@ function beamed(m, E) {
   const out = [];
   for (let i = a; i <= Math.min(E.stave.items.length - 1, a + (m.span ?? 1)); i++) {
     const it = E.stave.items[i], d = durOf(it.dur);
-    if (it.kind === 'note' && d.flags) out.push({ i, x: E.L.items[i].x, flags: d.flags, steps: pitchesOf(it).map(p => pitchToStep(E.clefs[i], p)) });
+    if (it.kind === 'note' && d.flags) out.push({ i, x: E.L.items[i].x, flags: d.flags, force: it.stem, steps: pitchesOf(it).map(p => pitchToStep(E.clefs[i], p)) });
   }
   return out;
 }
@@ -523,7 +524,7 @@ const NATIVE = {
     const notes = beamed(m, E);
     if (notes.length < 2) { const s = spanOf(m, E, 1); return s && box(s.A.x - 8, s.A.top, s.B.x + 8, s.A.top + 6); }
     // one stem direction for the group; stems end on a straight beam that clears every head by a stem's length
-    const all = notes.flatMap(n => n.steps), up = all.reduce((a, b) => a + b, 0) / all.length >= 4, dir = up ? -1 : 1;
+    const all = notes.flatMap(n => n.steps), force = notes.find(n => n.force)?.force, up = stemOf(all, {}, force).up, dir = up ? -1 : 1;
     const sx = n => n.x + (up ? 6.8 : -6.8), far = n => up ? yOf(Math.min(...n.steps)) : yOf(Math.max(...n.steps));
     const A = notes[0], B = notes[notes.length - 1], slope = Math.max(-0.25, Math.min(0.25, (far(B) - far(A)) / (sx(B) - sx(A) || 1))) * 0.5;
     // many beams (64ths and shorter) pack tighter and lengthen the stems so the innermost beam still clears the heads
@@ -1050,15 +1051,16 @@ function drawRest(g, durId, x) {
 }
 
 // Stem direction and length for a note or chord (staff steps of its heads)
-const stemOf = (steps, d) => {
-  const up = steps.reduce((a, b) => a + b, 0) / steps.length >= 4;
+const stemOf = (steps, d, force) => {
+  const lo = Math.min(...steps), hi = Math.max(...steps);
+  const up = force ? force === 'u' : hi - 4 > 4 - lo;  // the head furthest from the middle line decides; a tie goes down
   return { up, len: 38 + Math.max(0, d.flags - 2) * 8 };
 };
 // Draws a note, or a chord when s is a list of staff steps: heads a second apart sit on opposite sides of the stem.
 // Steps in xs get an X head (cymbals and hi-hats on a drum stave), circled from the minim up, as drum notation writes them.
-function drawNote(g, durId, x, s, bare, xs) {
+function drawNote(g, durId, x, s, bare, xs, force) {
   const d = durOf(durId), steps = [].concat(s).sort((a, b) => a - b), lo = steps[0], hi = steps[steps.length - 1];
-  const { up, len } = stemOf(steps, d);
+  const { up, len } = stemOf(steps, d, force);
   for (let l = -2; l >= lo; l -= 2) line(g, x - 13, yOf(l), x + 13, yOf(l), 1.4);
   for (let l = 10; l <= hi; l += 2) line(g, x - 13, yOf(l), x + 13, yOf(l), 1.4);
   const order = up ? [...steps].reverse() : steps;
@@ -1089,8 +1091,8 @@ function drawNote(g, durId, x, s, bare, xs) {
   }
 }
 
-function drawSymbol(g, kind, durId, x, s, dot, bare, xs) {
-  if (kind === 'rest') drawRest(g, durId, x); else drawNote(g, durId, x, s, bare, xs);
+function drawSymbol(g, kind, durId, x, s, dot, bare, xs, force) {
+  if (kind === 'rest') drawRest(g, durId, x); else drawNote(g, durId, x, s, bare, xs, force);
   if (!dot) return;
   // the dot sits in a space: notes on a line move it up into the space above
   for (const st of kind === 'rest' ? [3] : [...new Set([].concat(s).map(v => v % 2 === 0 ? v - 1 : v))])
@@ -1478,7 +1480,7 @@ function render() {
         const it = stave.items[ii], x = L.items[ii].x;
         if (tab && it.kind === 'note') { const ys = tab[ii].map(t => tabY(t.s)); return { x, ys, y: ys[0], up: false, top: Math.min(...ys) - 8, bot: Math.max(...ys) + 8 }; }
         if (it.kind === 'rest') return { x, ys: [yOf(4)], y: yOf(4), top: yOf(1), bot: yOf(7), up: false };
-        const d = durOf(it.dur), steps = pitchesOf(it).map(p => pitchToStep(clefs[ii], p)), ys = steps.map(yOf), { up, len } = stemOf(steps, d);
+        const d = durOf(it.dur), steps = pitchesOf(it).map(p => pitchToStep(clefs[ii], p)), ys = steps.map(yOf), { up, len } = stemOf(steps, d, it.stem);
         return { x, ys, y: ys[0], up, top: Math.min(...ys) - (d.stem && up ? len : 7), bot: Math.max(...ys) + (d.stem && !up ? len : 7) };
       },
     };
@@ -1491,6 +1493,12 @@ function render() {
     Wins[si].forEach((win, k) => {
       const svg = el('svg', { viewBox: `${win.s} ${V.y0} ${win.e - win.s} ${V.h}`, width: (win.e - win.s) * win.f, height: V.h * win.f, class: 'stave' + (tool.kind === 'erase' ? ' erasing' : ''), 'data-si': si });
       drawStave(svg, stave, si, L, win);
+      // bar numbers over the top stave of a system: at the start of each line, or over every bar
+      if (barNums !== 'off' && !joined) L.bars.forEach((b, j) => {
+        if (b + 2 < win.s || b + 2 >= win.e || (barNums === 'lines' && b + 2 !== win.s)) return;
+        const t = el('text', { x: b + 4, y: V.y0 + 18, 'font-family': 'Georgia, serif', 'font-style': 'italic', 'font-size': 17, fill: 'currentColor', class: 'barnum' }, svg);
+        t.textContent = j + 2;
+      });
 
       stave.items.forEach((it, ii) => {
         const x = L.items[ii].x, steps = it.kind === 'rest' ? [4] : pitchesOf(it).map(p => pitchToStep(clefs[ii], p));
@@ -1501,7 +1509,7 @@ function render() {
           el('rect', { x: x - 8, y: tabY(s) - 6.5, width: 16, height: 13, fill: 'var(--paper)' }, g);
           txt(g, x, tabY(s) + 4.5, String(f), { size: 13, italic: false, font: 'Inter, sans-serif' });
         });
-        else if (!simileRests.has(ii)) drawSymbol(g, it.kind, it.dur, x, it.kind === 'rest' ? 4 : steps, it.dot, beamedIdx.has(ii), xHeads);  // a simile bar shows only its sign
+        else if (!simileRests.has(ii)) drawSymbol(g, it.kind, it.dur, x, it.kind === 'rest' ? 4 : steps, it.dot, beamedIdx.has(ii), xHeads, it.stem);  // a simile bar shows only its sign
         const ys = tab && it.kind === 'note' ? [E.note(ii).top, E.note(ii).bot] : it.kind === 'rest' ? [yOf(1), yOf(7)] : [yOf(Math.min(...steps)) - 8, yOf(Math.max(...steps)) + 8];
         el('rect', { x: x - (it.dur === 'measure' ? 36 : 13), y: ys[0], width: it.dur === 'measure' ? 72 : 26, height: ys[1] - ys[0], fill: 'transparent' }, g);
         g.addEventListener('pointerenter', () => tool.kind === 'erase' && g.classList.add('hot'));
@@ -1897,7 +1905,16 @@ function drawMark(g, m, geo) {
   } else if (m.t) {
     const t = el('text', { x: geo.x + geo.w / 2, y: geo.y + geo.h * 0.8, 'font-family': 'Georgia, serif', 'font-style': 'italic', 'font-weight': 700,
       'font-size': geo.h, 'text-anchor': 'middle', fill: 'currentColor' }, g);
-    t.textContent = m.t;
+    // a word that is a dynamic (p, mf, sfz ...) inside the text is drawn with the engraved dynamic letters, the rest in italics
+    const words = m.t.split(' '), isDyn = w => /^(?:[pf]{1,4}|m[pf]|s?fz|sf|sfp|fp|rfz?)$/.test(w);
+    if (words.length < 2 || !words.some(isDyn)) t.textContent = m.t;
+    else {
+      t.setAttribute('font-weight', 400);
+      words.forEach((w, i) => {
+        const sp = el('tspan', isDyn(w) ? { 'font-family': 'Noto Music', 'font-style': 'normal', 'font-size': geo.h * 2.2 } : {}, t);
+        sp.textContent = (i ? ' ' : '') + (isDyn(w) ? [...w].map(c => ({ p: '\u{1D18F}', m: '\u{1D190}', f: '\u{1D191}', s: '\u{1D18D}', z: '\u{1D18E}', r: '\u{1D18C}' })[c]).join('') : w);
+      });
+    }
   } else if (dynGlyph(m.u)) {
     // a dynamic: the engraved letters, filling the place its picture would take
     const t = el('text', { x: geo.x + geo.w / 2, y: geo.y + geo.h * 0.72, 'font-family': 'Noto Music', 'font-size': 34, 'text-anchor': 'middle', fill: 'currentColor' }, g);  // one size for all, as engraved
@@ -2067,6 +2084,11 @@ function buildPalette() {
   beam.innerHTML = '<svg viewBox="-15 40 30 52"><ellipse cx="-7" cy="80" rx="4.6" ry="3.4" transform="rotate(-20 -7 80)" fill="currentColor"/><ellipse cx="7" cy="76" rx="4.6" ry="3.4" transform="rotate(-20 7 76)" fill="currentColor"/><line x1="-3" y1="79" x2="-3" y2="52" stroke="currentColor" stroke-width="1.6"/><line x1="11" y1="75" x2="11" y2="48" stroke="currentColor" stroke-width="1.6"/><path d="M-3.8 52 L11.8 48 L11.8 53 L-3.8 57Z" fill="currentColor"/></svg>';
   beam.onclick = startBeam;
   document.getElementById('notes').appendChild(beam);
+  const flip = document.createElement('button');
+  flip.className = 'tool'; flip.id = 'flipTool'; flip.title = 'Flip stem (X) – select a note, then flip its stem up or down (a third press goes back to automatic)';
+  flip.innerHTML = '<svg viewBox="-15 40 30 52"><ellipse cx="-4" cy="66" rx="4.6" ry="3.4" transform="rotate(-20 -4 66)" fill="currentColor"/><line x1="0" y1="65" x2="0" y2="46" stroke="currentColor" stroke-width="1.6"/><line x1="-8" y1="67" x2="-8" y2="86" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/><path d="M5 50 L9 46 L13 50 M9 46 L9 84 M5 80 L9 84 L13 80" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
+  flip.onclick = flipStem;
+  document.getElementById('notes').appendChild(flip);
   DURS.forEach((d, i) => make('rest', d, i));
 }
 function setTool(t) {
@@ -2118,6 +2140,15 @@ const askNiente = cur => askChoice('Niente', [
   { q: 'Sign', key: 'sign', options: [{ v: 'o', label: '\u25CB', big: true, sub: 'circle' }, { v: 'ø', label: '\u00F8', big: true, sub: 'slashed circle' }, { v: 'n', label: 'n', big: true, sub: 'letter n' }] },
   { q: 'Direction', key: 'dir', options: [{ v: 'al', label: 'al niente', sub: 'the note fades away to nothing' }, { v: 'dal', label: 'dal niente', sub: 'the note grows out of nothing' }] },
 ], cur).then(r => r && r.sign + ' ' + r.dir);
+// Flip stem: the selected note's stem goes the other way; pressed again it is forced the first way, then back to automatic
+function flipStem() {
+  const st = sel && state.staves[sel.si], it = st?.items[sel.ii];
+  if (!it || it.kind !== 'note') return toast('Select a note first, then flip its stem.');
+  const c = clefsOf(st)[sel.ii], auto = stemOf(pitchesOf(it).map(p => pitchToStep(c, p)), {}).up ? 'u' : 'd';
+  const next = !it.stem ? (auto === 'u' ? 'd' : 'u') : it.stem !== auto ? auto : null;
+  commit(() => { if (next) it.stem = next; else delete it.stem; });
+  toast(next ? `Stem ${next === 'u' ? 'up' : 'down'}.` : 'Stem back to automatic.');
+}
 // Beam tool: tap the first note and then the last; their tails are joined (a selected note counts as the first tap)
 function startBeam() {
   if (tool.kind === 'beam') return setTool({ kind: 'note', dur: 'quarter' });
@@ -2206,6 +2237,10 @@ document.getElementById('soundAll').onchange = e => {
 };
 // Merge: show the staves as one clean score, without their settings rows (they stay separate staves and play as before;
 // brackets, braces and repeats are untouched). Press again to bring the settings back. Remembered on this device.
+let barNums = 'off';
+try { barNums = localStorage.getItem('the-staves-barnums') || 'off'; } catch {}
+document.getElementById('barNums').value = barNums;
+document.getElementById('barNums').onchange = e => { barNums = e.target.value; try { localStorage.setItem('the-staves-barnums', barNums); } catch {} render(); };
 let mergedView = false;
 try { mergedView = localStorage.getItem('the-staves-merged') === '1'; } catch {}
 document.getElementById('merge').onclick = () => {
@@ -2249,6 +2284,7 @@ document.addEventListener('keydown', e => {
   if (e.key === '.') toggleDot();
   if (e.key.toLowerCase() === 'c') toggleChord();
   if (e.key.toLowerCase() === 'b') startBeam();
+  if (e.key.toLowerCase() === 'x' && !e.metaKey && !e.ctrlKey) flipStem();
   if (e.key.toLowerCase() === 'e') document.getElementById('eraser').click();
   if (e.key.toLowerCase() === 'f') findPlaying();
   if (e.key.toLowerCase() === 'p') togglePause();
@@ -2880,7 +2916,7 @@ const LANG = (() => {
       const toks = line.replace(/(^|\s)\/\/.*$/, '').trim().split(/\s+/).filter(Boolean);
       if (!toks.length) return;
       const st = { ...newStave(), items: [], marks: [] }, fail = t => { throw new Error(`line ${ln + 1}: "${t}" is not a code I know`); };
-      let dur = 'quarter', dot = false, pending = [], last = null, hideNext = false;
+      let dur = 'quarter', dot = false, pending = [], last = null, hideNext = false, stemNext = null;
       const atBar = [], groups = [], open = [], counting = [];  // counting: groups given as a number of notes, TAIL(4), which may overlap others
       const attach = (sym, it) => st.marks.push({ ...sym, a: it.id });
       const addItem = it => {
@@ -2888,6 +2924,8 @@ const LANG = (() => {
         pending.forEach(s => attach(s, it)); pending = [];
         open.forEach(g => g.items.push(it));
         for (const g of counting) if (g.left > 0) { g.items.push(it); if (--g.left === 0) groups.push(g); }
+        if (stemNext && it.kind === 'note') it.stem = stemNext;
+        stemNext = null;
         if (hideNext) it.hide = true;  // a note written with ? at the end is hidden (still played)
         return it;
       };
@@ -2908,7 +2946,8 @@ const LANG = (() => {
         if (hideNext) t = t.slice(0, -1);
         if (t) {
           let m;
-          if (st.items.length === 0 && (t === '{' || t === '[')) st.join = t === '{' ? 'brace' : 'bracket';
+          if ((m = t.match(/^STEM\((U|D)\)$/u))) stemNext = m[1].toLowerCase();
+          else if (st.items.length === 0 && (t === '{' || t === '[')) st.join = t === '{' ? 'brace' : 'bracket';
           else if (own(BASE_CLEFS, t)) st.clef = BASE_CLEFS[t];
           else if (own(CLEF_VARS, t)) { const v = CLEF_VARS[t]; st.marks = st.marks.filter(x => !isClefMark(x)); st.marks.push(nat('clef', { var: v })); st.clef = v[0] === 'F' ? 'bass' : 'treble'; st.lines = v === 'single' ? 1 : 5; }
           else if ((m = t.match(/^TAB(?:\(([^)]*)\))?\$$/))) {
@@ -3046,6 +3085,7 @@ const LANG = (() => {
         if (i === n) { out.push(...before[n]); break; }  // a clef after the last note
         const it = st.items[i], dc = Object.keys(DUR_CODES).find(k => DUR_CODES[k] === it.dur), on = c => mods[i].filter(x => x.pi === c).map(x => x.c);
         out.push(...before[i], ...opens[i]);
+        if (it.stem) out.push(`STEM(${it.stem.toUpperCase()})`);
         if (it.dur === 'measure') out.push(`MMR(${it.count || 1})` + on(0).join(''));
         else if (it.kind === 'rest') out.push('R' + dc.slice(1) + (it.dot ? '.' : '') + on(0).join(''));
         else {
@@ -3107,6 +3147,7 @@ function cleanScore(data) {
           if (ch.length) o.ch = st.lines === 6 ? ch : [...new Set(ch)];  // tab keeps unisons on different strings
         }
         if (it.dot === true && it.dur !== 'measure') o.dot = true;
+        if (it.kind === 'note' && (it.stem === 'u' || it.stem === 'd')) o.stem = it.stem;
         if (it.hide === true) o.hide = true;  // drawn faintly in the editor, not at all when printed; still played
         if (it.dur === 'measure') o.count = int(it.count, 1, 999, 4);
         if (it.kind === 'note' && Array.isArray(it.str)) o.str = it.str.slice(0, 13).map(v => int(v, 0, 10, 0));
@@ -3410,6 +3451,8 @@ function readMusicXML(text) {
           // things that hang on this note: ties, slurs, tuplets, articulations, dynamics and hairpins waiting for it
           if (kids(ch, 'tie').some(e => e.getAttribute('type') === 'start') && x.item.kind === 'note') t.marks.push({ d: 'tie', a: t.last.item.id });
           const nots = kid(ch, 'notations'), orn = kid(nots, 'ornaments');
+          const sd = val(ch, 'stem');
+          if ((sd === 'up' || sd === 'down') && x.item.kind === 'note') for (let q = startIdx; q < t.made.length; q++) t.made[q].item.stem = sd[0];
           if (val(ch, 'notehead') === 'none') for (let q = startIdx; q < t.made.length; q++) t.made[q].item.hide = true;  // an invisible note: still played
           for (const bm of kids(ch, 'beam')) if ((bm.getAttribute('number') || '1') === '1') {
             const v = bm.textContent.trim();
