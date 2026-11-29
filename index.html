@@ -285,6 +285,7 @@
   <label class="tempo" title="Play every stave as this instrument; each stave's own Sound setting can still change it afterwards">Sound <select id="soundAll" aria-label="Sound for the whole score"></select></label>
   <button class="btn" id="merge" aria-pressed="false" title="Show the staves as one clean score, without their settings rows">⧉ Merge</button>
   <button class="btn" id="saveFile" title="Download this score as a file">⬇ Save</button>
+  <button class="btn" id="exportAudio" title="Download the music as an audio file (WAV), played with the staves' sounds">⬇ Audio</button>
   <button class="btn" id="instToggle" aria-pressed="false" title="Play a piano, guitar, violin or drum kit; what you play is written on a stave">♪ Instruments</button>
   <button class="btn" id="liveToggle" aria-pressed="false" title="Write the score as Staves code; the staves update as you type">✎ Live code</button>
   <button class="btn" id="saveCode" title="Download this score as Staves code (.staves)">⬇ Code</button>
@@ -333,6 +334,7 @@
   <div class="lib-head">Symbols <span class="count" id="libCount"></span><button class="close" id="libClose" aria-label="Close">×</button></div>
   <div class="lib-search"><input type="search" id="libSearch" placeholder="Search symbols…" autocomplete="off"></div>
   <div class="lib-scroll" id="libPanel"></div>
+  <div class="lib-credit">Instrument sounds: FluidR3 GM soundfont by Frank Wen, <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>, via <a href="https://github.com/gleitz/midi-js-soundfonts" target="_blank" rel="noopener">midi-js-soundfonts</a>.</div>
   <div class="lib-credit">Symbols from Wikipedia's <a href="https://en.wikipedia.org/wiki/List_of_musical_symbols" target="_blank" rel="noopener">List of musical symbols</a>, images hosted on Wikimedia Commons (see each file page for its licence).</div>
 </aside>
 </div>
@@ -2584,14 +2586,8 @@ async function prepareSamples(needs) {
   }));
 }
 let preparing = false;
-function startPlayback() {
-  if (player) return stopPlayback();
-  const AC = window.AudioContext || window.webkitAudioContext;
-  if (!AC) return toast('This browser cannot play audio.');
-  // tempo from the first metronome mark, else 100 crotchets a minute
-  const { beat, bpm } = tempo();
-  let spw = 60 / bpm / beat;
-  // the recorded notes this piece needs, by instrument; fetch them first if any are missing
+// the recorded notes a piece needs, by instrument
+function sampleNeeds(spw) {
   const needs = new Map();
   for (const bar of scoreBars(spw)) for (const v of bar.voices) for (const e of v.bar.events) for (const so of e.sounds) {
     if (!so.inst || !SAMPLE_FILE[so.inst]) continue;
@@ -2599,6 +2595,18 @@ function startPlayback() {
     set.add(so.midi); (so.orn || []).forEach(n => set.add(n.midi));
     needs.set(so.inst, set);
   }
+  return needs;
+}
+// Play the score; or, with exporting set, render it offline (faster than real time) and resolve to the audio
+function startPlayback(exporting) {
+  if (player && !exporting) return stopPlayback();
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC && !exporting) return toast('This browser cannot play audio.');
+  // tempo from the first metronome mark, else 100 crotchets a minute
+  const { beat, bpm } = tempo();
+  let spw = 60 / bpm / beat;
+  // the recorded notes this piece needs, by instrument; fetch them first if any are missing (an export fetches them before it starts)
+  const needs = exporting ? new Map() : sampleNeeds(spw);
   const missing = [...needs].some(([sound, ms]) => [...ms].some(m => !sampleTried.has(sound + ':' + Math.round(m))));
   if (missing && !preparing) {
     preparing = true;
@@ -2606,18 +2614,38 @@ function startPlayback() {
     prepareSamples(needs).then(() => { preparing = false; document.getElementById('toast').style.display = 'none'; startPlayback(); });
     return;
   }
-  if (preparing) return;
-  const ctx = new AC(), out = ctx.createDynamicsCompressor(), master = ctx.createGain();
-  // the limiter only catches peaks (near full scale), so ppp to fff keep their difference
-  out.threshold.value = -6; out.knee.value = 6; out.ratio.value = 4; out.attack.value = 0.003; out.release.value = 0.2;
-  master.gain.value = 0.35; master.connect(out); out.connect(ctx.destination);
+  if (preparing && !exporting) return;
+  let ctx, out, master;
+  const setup = c => {
+    ctx = c; out = ctx.createDynamicsCompressor(); master = ctx.createGain();
+    // the limiter only catches peaks (near full scale), so ppp to fff keep their difference
+    out.threshold.value = -6; out.knee.value = 6; out.ratio.value = 4; out.attack.value = 0.003; out.release.value = 0.2;
+    master.gain.value = 0.35; master.connect(out); out.connect(ctx.destination);
+  };
+  if (exporting) return exportRender();
+  setup(new AC());
   player = { ctx, timers: [], glows: [] };
   const b = document.getElementById('play');
   b.textContent = '■ Stop'; b.classList.add('on');
   document.getElementById('findPlaying').hidden = false;
   const pb = document.getElementById('pause');
   pb.hidden = false; pb.textContent = '⏸ Pause'; pb.setAttribute('aria-pressed', false);
-  const t0 = ctx.currentTime + 0.12;
+  return schedule();
+  // an export lays out every note first, then makes an offline context just long enough and renders into it
+  function exportRender() {
+    const r = schedule(true);
+    if (!r) return Promise.resolve(null);
+    const sr = 44100, step = 2, end = r.end + 1.5;
+    setup(new OfflineAudioContext(2, Math.ceil(end * sr), sr));
+    // notes are made a couple of seconds ahead as the render goes (all at once would make every note live for the whole render)
+    let next = 0;
+    const feed = until => { while (next < r.jobs.length && r.jobs[next].at < until) r.jobs[next++].run(); };
+    feed(step + 1);
+    for (let t = step; t < end; t += step) ctx.suspend(t).then(() => { feed(t + step + 1); ctx.resume(); });
+    return ctx.startRendering();
+  }
+  function schedule(offline) {
+  const t0 = (offline ? 0 : ctx.currentTime) + 0.12;
   let noise = null;
   const voice = (midi, at, dur, vol, o = {}) => {
     const f = 440 * Math.pow(2, (midi - 69) / 12), g = ctx.createGain();
@@ -2678,7 +2706,7 @@ function startPlayback() {
     for (const osc of [o1, o2]) { osc.start(at); osc.stop(end + rel + 0.02); }
   };
   // the highlighting follows the audio clock, so a pause stops it too
-  const glow = (si, ii, at, dur) => player.glows.push({ si, ii, at, end: at + dur - 0.03 });
+  const glow = (si, ii, at, dur) => { if (!offline) player.glows.push({ si, ii, at, end: at + dur - 0.03 }); };
   const bars = scoreBars(spw), jobs = [];
   // later metronome marks change the speed from their bar on (scaled the same way if the tempo box was changed)
   const mm = new Map(), first = state.staves.flatMap(s => s.marks || []).find(m => m.d === 'metronome'), factor = first ? bpm / (first.bpm || bpm) : 1;
@@ -2708,8 +2736,9 @@ function startPlayback() {
     }
     cursor += bar.len * spw;
   }
-  if (cursor === t0) { stopPlayback(); return toast('Add some notes first.'); }
+  if (cursor === t0) { if (offline) return null; stopPlayback(); return toast('Add some notes first.'); }
   jobs.sort((a, b) => a.at - b.at);
+  if (offline) return { jobs, end: cursor };
   let next = 0;
   const pump = () => {
     if (!player) return;
@@ -2729,6 +2758,7 @@ function startPlayback() {
     player.frame = requestAnimationFrame(frame);
   };
   frame();
+  }
 }
 // ---------- Staves code: Kasra's text notation for a score, one stave per line (codes follow the library, top to bottom) ----------
 const LANG = (() => {
@@ -3479,7 +3509,41 @@ document.getElementById('fileInput').onchange = e => { openScore(e.target.files[
 // dropping a file anywhere on the page opens it too
 addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
 addEventListener('drop', e => { if (e.dataTransfer?.files.length) { e.preventDefault(); openScore(e.dataTransfer.files[0]); } });
-document.getElementById('play').onclick = startPlayback;
+document.getElementById('play').onclick = () => startPlayback();
+// Export: the score rendered offline with the same sounds as Play, saved as a 16-bit stereo WAV. The file names the instrument
+// sounds' source and licence in its INFO block (the recordings are CC BY 3.0, which asks for that credit).
+function encodeWav(buf) {
+  const ch = [buf.getChannelData(0), buf.getChannelData(buf.numberOfChannels > 1 ? 1 : 0)], n = buf.length, sr = buf.sampleRate;
+  const enc = new TextEncoder(), pad = t => { const b = enc.encode(t + '\0'); return b.length % 2 ? [...b, 0] : [...b]; };
+  const info = [['ISFT', 'THE-Staves'], ['ICMT', 'Instrument sounds: FluidR3 GM soundfont by Frank Wen, CC BY 3.0 (creativecommons.org/licenses/by/3.0)'],
+    ...(state.title ? [['INAM', state.title]] : []), ...(state.composer ? [['IART', state.composer]] : [])].map(([id, t]) => { const d = pad(t); return [...enc.encode(id), ...new Uint8Array(new Uint32Array([d.length]).buffer), ...d]; }).flat();
+  const list = [...enc.encode('LIST'), ...new Uint8Array(new Uint32Array([info.length + 4]).buffer), ...enc.encode('INFO'), ...info];
+  const dataLen = n * 4, out = new DataView(new ArrayBuffer(44 + list.length + dataLen));
+  let o = 0; const str = t => { for (const c of t) out.setUint8(o++, c.charCodeAt(0)); }, u32 = v => { out.setUint32(o, v, true); o += 4; }, u16 = v => { out.setUint16(o, v, true); o += 2; };
+  str('RIFF'); u32(36 + list.length + dataLen); str('WAVE'); str('fmt '); u32(16); u16(1); u16(2); u32(sr); u32(sr * 4); u16(4); u16(16);
+  list.forEach(b => out.setUint8(o++, b));
+  str('data'); u32(dataLen);
+  for (let i = 0; i < n; i++) for (const c of ch) { const v = Math.max(-1, Math.min(1, c[i])); out.setInt16(o, v < 0 ? v * 0x8000 : v * 0x7FFF, true); o += 2; }
+  return new Blob([out.buffer], { type: 'audio/wav' });
+}
+let exporting = false;
+document.getElementById('exportAudio').onclick = async () => {
+  if (exporting) return;
+  const b = document.getElementById('exportAudio');
+  exporting = true; b.disabled = true; b.textContent = '⬇ Rendering…';
+  try {
+    const { beat, bpm } = tempo(), needs = sampleNeeds(60 / bpm / beat);
+    if (needs.size) { toast('Loading instrument sounds…'); await prepareSamples(needs); }
+    toast('Rendering the audio…');
+    const audio = await startPlayback(true);
+    if (!audio) return toast('Add some notes first.');
+    const blob = encodeWav(audio), name = (state.title || 'score').replace(/[\\/:*?"<>|]+/g, '').trim() || 'score', a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name + '.wav'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    toast(`Saved ${name}.wav (${Math.round(audio.duration)} s, ${(blob.size / 1e6).toFixed(1)} MB).`);
+  } catch (err) { toast('Could not export the audio: ' + err.message); }
+  finally { exporting = false; b.disabled = false; b.textContent = '⬇ Audio'; }
+};
 // the piece's title and composer, above the staves
 for (const [id, k] of [['scoreTitle', 'title'], ['scoreComposer', 'composer']]) {
   const box = document.getElementById(id);
