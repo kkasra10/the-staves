@@ -622,7 +622,9 @@ const NATIVE = {
     // a clef change: a full-size clef (as at the start of the stave) just before the note it starts from
     const i = E.idx(m), c = CLEFS[m.var]; if (i < 0 || !c) return null;
     const x = m.after ? E.note(i).x + 16 : E.note(i).x - 46 - (E.graceRoom.get(m.a) || 0) - keyAtWidth(E.stave, i);
-    txt(g, x, yOf(c.at), c.glyph, { font: 'Noto Music', size: 52, italic: false, bold: false, anchor: 'start' });
+    const og = { G8vb: '\u{1D120}', G8va: '\u{1D11F}', F8vb: '\u{1D124}', F8va: '\u{1D123}' }[m.cv];
+    txt(g, x, yOf(c.at), og || c.glyph, { font: 'Noto Music', size: 52, italic: false, bold: false, anchor: 'start' });
+    if (m.cv === 'G15mb' || m.cv === 'G15ma') txt(g, x + 17, m.cv === 'G15mb' ? yOf(13.3) : yOf(-3.2), '15', { size: 11, italic: false });
     return box(x - 2, yOf(-3), x + 34, yOf(11));
   } },
   keyAt: { anchor: 'note', draw(g, m, E) {
@@ -1708,15 +1710,16 @@ function render() {
       const clefChange = at => {
         const c = CLEF_OF[tool.sym.n] || (tool.sym.var ? { G: 'treble', F: 'bass' }[tool.sym.var[0]] : null);
         if (!c) return toast('Only treble, bass, alto and tenor clefs can change partway through a stave.');
-        const next = stave.items[at + 1], m = next ? { d: 'clefAt', a: next.id, var: c } : { d: 'clefAt', a: stave.items[at].id, var: c, after: true };
+        const cv = CLEF_SHIFT[tool.sym.var] && tool.sym.var !== 'GG' ? tool.sym.var : null;  // an octave clef: sounds an octave (or two) away
+        const next = stave.items[at + 1], m = { d: 'clefAt', a: (next || stave.items[at]).id, var: c, ...(next ? {} : { after: true }), ...(cv ? { cv } : {}) };
         const had = stave.marks.find(x => x.d === 'clefAt' && x.a === m.a && !!x.after === !!m.after);
         selMark = null; sel = null;
         // the clef is always drawn (even if it is the clef already in force); putting the same one there again takes it away
         commit(() => {
           stave.marks = stave.marks.filter(x => x !== had);
-          if (!had || had.var !== c) stave.marks.push(m);
+          if (!had || had.var !== c || (had.cv || null) !== cv) stave.marks.push(m);
         });
-        toast(had && had.var === c ? 'Clef change removed.' : `${CLEFS[c].name} clef after this note.`);
+        toast(had && had.var === c && (had.cv || null) === cv ? 'Clef change removed.' : `${CLEFS[c].name} clef${cv ? ' (' + { 8: 'octave', 15: 'two octaves' }[cv.match(/\d+/)[0]] + (cv.endsWith('a') ? ' higher' : ' lower') + ')' : ''} after this note.`);
       };
       // an accidental put after the clef, on the line or space of a note: that letter is altered in every octave for the whole stave.
       // The same accidental on the same letter again takes it away.
@@ -2543,7 +2546,11 @@ function staveBars(st, spw, level0) {
   const [n, d] = st.time.split('/').map(Number), cap = n / d, items = st.items, marks = st.marks || [], N = items.length;
   const at = m => m.a != null ? items.findIndex(it => it.id === m.a) : -1;
   const clefVar = marks.find(m => m.d === 'clef')?.var, perc = PERC_CLEFS.has(clefVar);
-  const shift = items.map(() => CLEF_SHIFT[clefVar] || 0);
+  // octave clefs: the start's, then each clef change's from its note on
+  const shiftAt = new Map();
+  for (const m of marks) if (m.d === 'clefAt') { const i = at(m) + (m.after ? 1 : 0); if (i >= 0 && i < N) shiftAt.set(items[i].id, CLEF_SHIFT[m.cv] || 0); }
+  let sh = CLEF_SHIFT[clefVar] || 0;
+  const shift = items.map(it => (sh = shiftAt.has(it.id) ? shiftAt.get(it.id) : sh));
   const tup = tupletScales(st);
   const per = items.map((_, i) => ({ scale: tup[i], len: 0.92, vol: 1, hold: 1, pause: 0, orn: null, arp: false, glide: false, pluck: false, harm: false, ghost: false, fp: false, mute: false }));
   const levelAt = items.map(() => null), niente = new Set();
@@ -3180,7 +3187,7 @@ const LANG = (() => {
           }
           else if ((m = t.match(/^MM\((N[12])(\.?)\)=(\d{2,3})$/))) pending.push(nat('metronome', { unit: m[1] === 'N2' ? 'half' : 'quarter', ...(m[2] ? { dotted: true } : {}), bpm: Math.max(10, Math.min(400, +m[3])) }));
           else if (own(SOLO, t)) pending.push(SOLO[t]);
-          else if ((m = t.match(/^CL\((TR|AL|TN|BS)\)$/u))) pending.push(nat('clefAt', { var: BASE_CLEFS[m[1] + '$'] }));
+          else if ((m = t.match(/^CL\((TR|AL|TN|BS)([+-](?:8|15))?\)$/u))) { const cv = m[2] ? CLEF_VARS[m[1] + m[2] + '$'] : null; if (m[2] && !cv) fail(t); pending.push(nat('clefAt', { var: BASE_CLEFS[m[1] + '$'], ...(cv ? { cv } : {}) })); }
           else if ((m = t.match(/^KEY\((-?[0-7])\)$/u))) pending.push(nat('keyAt', { var: m[1] }));
           else if ((m = t.match(/^(D?)NIE\((o|ø|n)\)$/u))) pending.push({ ...SOLO.NIE, var: m[2] + (m[1] ? ' dal' : ' al') });
           else if ((m = t.match(/^TXT\((.+)\)$/u))) { const w = m[1].replace(/_/g, ' ').slice(0, 60); pending.push({ t: w, n: w }); }  // text on the next note; _ for spaces
@@ -3266,7 +3273,7 @@ const LANG = (() => {
           const w = m.d === 'gliss' ? (m.var === 'straight' ? 'GLSS' : 'GLSW') : Object.keys(LINKS).find(k => LINKS[k] === m.d);
           links[i].push(w + (m.span != null && m.span !== NATIVE[m.d].span ? `(${m.span})` : ''));
         } else if (m.d === 'grace' && m.gp?.length) before[i].push(writeGrace(m, st.key || 0));
-        else if (m.d === 'clefAt') before[i + (m.after ? 1 : 0)].push(`CL(${Object.keys(BASE_CLEFS).find(c => BASE_CLEFS[c] === m.var).slice(0, 2)})`);
+        else if (m.d === 'clefAt') before[i + (m.after ? 1 : 0)].push(`CL(${m.cv ? Object.keys(CLEF_VARS).find(c => CLEF_VARS[c] === m.cv).slice(0, -1) : Object.keys(BASE_CLEFS).find(c => BASE_CLEFS[c] === m.var).slice(0, 2)})`);
         else if (m.d === 'keyAt') before[i].push(`KEY(${+m.var || 0})`);
         else if (m.d === 'metronome') before[i].push(`MM(N${m.unit === 'half' ? 2 : 1}${m.dotted ? '.' : ''})=${m.bpm || 120}`);
         else if ((c = codeOf(MODS, m))) mods[i].push({ c, pi: ACCS.has(c) ? m.pi || 0 : 0 });
@@ -3332,6 +3339,7 @@ function cleanMark(m) {
   for (const k in ints) if (m[k] != null) { const v = int(m[k], ...ints[k], undefined); if (v !== undefined) o[k] = v; }
   for (const k of ['x', 'off', 'k']) if (m[k] != null) { const v = num(m[k], -5000, 5000, undefined); if (v !== undefined) o[k] = v; }
   for (const [k, max] of [['n', 80], ['var', 12], ['text', 40]]) if (m[k] != null) o[k] = str(m[k], max);
+  if (m.d === 'clefAt' && ['G8vb', 'G8va', 'G15mb', 'G15ma', 'F8vb', 'F8va'].includes(m.cv)) o.cv = m.cv;
   for (const k of ['gp', 'gm']) if (Array.isArray(m[k])) o[k] = m[k].slice(0, 8).map(v => int(v, -10, 127, 0));  // grace note pitches
   if (m.unit === 'half' || m.unit === 'quarter') o.unit = m.unit;
   for (const k of ['dotted', 'closed', 'hide', 'nobr', 'after']) if (typeof m[k] === 'boolean') o[k] = m[k];
@@ -3674,9 +3682,9 @@ function readMusicXML(text) {
             else if (ty === 'stop' && t.trem) { t.marks.push({ d: 'trem', a: t.made[t.trem.i].item.id, span: 1, num: t.trem.num }); t.trem = null; }
           }
           if (x.item.kind === 'note' && !s.perc && !s.tab && !xs) {
-            const c = s.cur.clef, was = t.clef || (s.first || s.cur).clef;
-            if (c !== was) t.marks.push({ d: 'clefAt', a: x.item.id, var: c });
-            t.clef = c;
+            const c = s.cur.clef, cv = CLEF_SHIFT[s.cur.clefVar] ? s.cur.clefVar : null, was = t.clef || (s.first || s.cur).clef, wasV = t.clef ? t.cv : CLEF_SHIFT[(s.first || s.cur).clefVar] ? (s.first || s.cur).clefVar : null;
+            if (c !== was || cv !== wasV) t.marks.push({ d: 'clefAt', a: x.item.id, var: c, ...(cv ? { cv } : {}) });
+            t.clef = c; t.cv = cv;
           }
           if (x.item.kind === 'note' && !s.perc && !s.tab && keyNow != null && keyNow !== (t.key ?? key)) { t.marks.push({ d: 'keyAt', a: x.item.id, var: String(keyNow) }); }
           if (x.item.kind === 'note') t.key = keyNow ?? key;
