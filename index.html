@@ -528,6 +528,7 @@ const NATIVE = {
   } },
   beam: { anchor: 'note', span: 1, draw(g, m, E) {
     const notes = beamed(m, E);
+    if (notes.some(n => E.stave.items[n.i].xs && crossTarget(E.si, E.stave.items[n.i].xs) >= 0)) { E.xsBeams.push({ notes, svg: g.ownerSVGElement, si: E.si }); return box(notes[0].x - 8, yOf(0), notes[notes.length - 1].x + 8, yOf(8)); }
     if (notes.length < 2) { const s = spanOf(m, E, 1); return s && box(s.A.x - 8, s.A.top, s.B.x + 8, s.A.top + 6); }
     // one stem direction for the group; stems end on a straight beam that clears every head by a stem's length
     const all = notes.flatMap(n => n.steps), force = notes.find(n => n.force)?.force, up = stemOf(all, {}, force).up, dir = up ? -1 : 1;
@@ -1408,6 +1409,68 @@ function sign(wrap, a, b, kind, left) {
 const baseOf = si => { while (si > 0 && state.staves[si].voice) si--; return si; };
 // whether stave si is in one system with the stave below it: joined by a brace or bracket, or the next is a voice on it
 const linksNext = si => { const st = state.staves[si], next = state.staves[si + 1]; if (!next) return false; return !!(next.voice || (st.voice ? state.staves[baseOf(si)].join : st.join)); };
+// Cross-staff notes and beams: drawn after the page is laid out, in a layer over the card, from one stave's line to the other's
+function drawCrossStaff(jobs, beamJobs, Ls) {
+  const svgOf = (si, k) => document.querySelectorAll(`#staves svg.stave[data-si="${si}"]`)[k];
+  const layers = new Map();
+  // a layer in the coordinates of base svg b; dy(t) = how far down svg t's stave sits, in those coordinates
+  const layerFor = b => {
+    if (layers.has(b)) return layers.get(b);
+    const wrap = b.closest('.stave-wrap'), wr = wrap.getBoundingClientRect(), r = b.getBoundingClientRect(), vb = b.viewBox.baseVal, sc = r.height / vb.height;
+    const ov = el('svg', { class: 'join', viewBox: `${vb.x} ${vb.y} ${vb.width} ${vb.height}`, width: r.width, height: r.height }, wrap);
+    Object.assign(ov.style, { left: (r.left - wr.left) + 'px', top: (r.top - wr.top) + 'px', color: 'var(--ink)' });
+    const L = { ov, dy: t => { const tr = t.getBoundingClientRect(), tvb = t.viewBox.baseVal; return (tr.top - r.top) / sc + tvb.y - vb.y; } };
+    layers.set(b, L);
+    return L;
+  };
+  const kOf = svg => [...document.querySelectorAll(`#staves svg.stave[data-si="${svg.dataset.si}"]`)].indexOf(svg);
+  // where a note's heads sit in the layer: its own stave, or the stave it crosses to
+  const headsOf = (si, ii, b, lay) => {
+    const st = state.staves[si], it = st.items[ii];
+    if (!it.xs) { const c = clefsOf(st)[ii]; return { steps: pitchesOf(it).map(p => pitchToStep(c, p)), dy: 0, tgt: -1 }; }
+    const tgt = crossTarget(si, it.xs), ts = state.staves[tgt], tc = clefsOf(ts), x = Ls[si].items[ii].x;
+    let c = ts.clef; Ls[tgt].items.forEach((li, j) => { if (li.x <= x + 1) c = tc[j]; });  // the clef in force there on that stave
+    const t = svgOf(tgt, kOf(b));
+    return { steps: pitchesOf(it).map(p => pitchToStep(c, p)), dy: t ? lay.dy(t) : 0, tgt };
+  };
+  const extras = (g, si, ii, x, steps, dy) => {
+    const st = state.staves[si], it = st.items[ii];
+    for (const m of st.marks) if (m.a === it.id && m.u) {
+      const f = fileOf(m.u), y = yOf(steps[m.pi || 0] ?? steps[0]) + dy;
+      if (f in ACCIDENTAL) txt(g, x - 17, y + (ACCIDENTAL[f] > 0 ? 7 : 3), KEY_GLYPH[ACCIDENTAL[f]] || '', { font: 'Noto Music', size: 32, italic: false, bold: false });
+      if (f === 'Music-staccato.svg') { const up = steps[0] <= 4; el('circle', { cx: x, cy: yOf(up ? Math.min(...steps) : Math.max(...steps)) + dy + (it.xs > 0 ? -11 : 11), r: 2.4, fill: 'currentColor' }, g); }
+    }
+  };
+  const inBeam = new Set(beamJobs.flatMap(j => j.notes.map(n => j.si + ':' + n.i)));
+  for (const j of jobs) {
+    // a cross-staff note on its own: drawn whole on the other stave
+    const lay = layerFor(j.svg), h = headsOf(j.si, j.ii, j.svg, lay), it = state.staves[j.si].items[j.ii];
+    const g = el('g', { transform: `translate(0 ${h.dy})` }, lay.ov);
+    drawSymbol(g, 'note', it.dur, j.x, h.steps, it.dot, inBeam.has(j.si + ':' + j.ii), null, inBeam.has(j.si + ':' + j.ii) ? null : it.stem);
+    extras(lay.ov, j.si, j.ii, j.x, h.steps, h.dy);
+  }
+  for (const bj of beamJobs) {
+    // a beam joining notes on two staves: stems from each head to a beam between the staves
+    const lay = layerFor(bj.svg), g = lay.ov;
+    const hs = bj.notes.map(n => headsOf(bj.si, n.i, bj.svg, lay)), up = hs.some(h => h.dy < 0);  // crossing up: this stave's notes are the lower ones
+    const ns = bj.notes.map((n, i) => ({ ...n, ys: hs[i].steps.map(s => yOf(s) + hs[i].dy), lower: hs[i].dy > 0 || (hs[i].dy === 0 && up) }));
+    const lows = ns.filter(n => n.lower), highs = ns.filter(n => !n.lower);
+    const mid = lows.length && highs.length ? (Math.max(...highs.map(n => Math.max(...n.ys))) + Math.min(...lows.map(n => Math.min(...n.ys)))) / 2
+      : lows.length ? Math.min(...ns.flatMap(n => n.ys)) - 34 : Math.max(...ns.flatMap(n => n.ys)) + 34;
+    const most = Math.max(...ns.map(n => n.flags)), gap = 8, thick = 5, top = mid - ((most - 1) * gap + thick) / 2;
+    const sx = n => n.lower ? n.x + 6.8 : n.x - 6.8;
+    for (const n of ns) { const far = n.lower ? Math.max(...n.ys) : Math.min(...n.ys); line(g, sx(n), far, sx(n), n.lower ? top : top + (most - 1) * gap + thick, 1.6); }
+    const bar = (x0, x1, k) => el('rect', { x: x0, y: top + k * gap, width: x1 - x0, height: thick, fill: 'currentColor' }, g);
+    for (let k = 0; k < most; k++) ns.forEach((n, i) => {
+      if (n.flags <= k) return;
+      const next = ns[i + 1], prev = ns[i - 1];
+      if (next && next.flags > k) bar(sx(n), sx(next), k);
+      else if (!(prev && prev.flags > k)) bar(...(next ? [sx(n), sx(n) + 9] : [sx(n) - 9, sx(n)]), k);
+    });
+  }
+}
+// the base stave d staves below (d < 0: above) the base of stave si, for a cross-staff note
+const crossTarget = (si, d) => { let b = baseOf(si); for (let n = Math.abs(d); n > 0; n--) { b += Math.sign(d); while (state.staves[b]?.voice) b += Math.sign(d); } return state.staves[b] && !state.staves[b].voice && b !== baseOf(si) ? b : -1; };
 const hasVoices = si => !!state.staves[si + 1]?.voice;
 function render() {
   syncLive();
@@ -1446,7 +1509,7 @@ function render() {
     for (let k = si; k <= last; k++) Wins[k] = wins;
     si = last + 1;
   }
-  const joins = [];
+  const joins = [], xsJobs = [], xsBeamJobs = [];
   let prevWrap = null, card = null;
   state.staves.forEach((stave, si) => {
     // a brace or bracket joins a stave to the one below it: both go in one card with the sign down the left
@@ -1524,7 +1587,7 @@ function render() {
     // the stave grows taller when notes go above or below it, so high and low notes and their ledger lines are not cut off
     const clefs = clefsOf(stave), layer = [baseOf(si)];
     while (state.staves[layer[layer.length - 1] + 1]?.voice) layer.push(layer[layer.length - 1] + 1);  // the stave and its voices share one height
-    const steps = isTab(stave) ? [] : layer.flatMap(li => { const ls = state.staves[li], lc = clefsOf(ls); return ls.items.flatMap((it, i) => it.kind === 'note' ? pitchesOf(it).map(p => pitchToStep(lc[i], p)) : []); });
+    const steps = isTab(stave) ? [] : layer.flatMap(li => { const ls = state.staves[li], lc = clefsOf(ls); return ls.items.flatMap((it, i) => it.kind === 'note' && !it.xs ? pitchesOf(it).map(p => pitchToStep(lc[i], p)) : []); });
     const low = layer.some(li => (state.staves[li].marks || []).some(m => m.d === 'ped' || m.d === 'pedline')) ? 95 : 45;  // pedal marks sit below the lowest stems and beams
     const y0 = Math.min(0, Math.floor(yOf(Math.min(0, ...steps)) - 45)), V = { y0, h: Math.max(H, Math.ceil(yOf(Math.max(8, ...steps)) + low)) - y0 };
     // on a drum stave, the cymbal and hi-hat places take X heads
@@ -1538,11 +1601,12 @@ function render() {
       clefs, graceRoom: graceRoom(stave),
       nextFirst: state.staves[si + 1]?.items.find(it => it.kind === 'note')?.p,
       idx: m => m.a != null ? idOf.get(m.a) ?? -1 : -1,
-      vStem: stave.voice ? 'd' : hasVoices(si) ? 'u' : null,
+      vStem: stave.voice ? 'd' : hasVoices(si) ? 'u' : null, si, xsBeams: xsBeamJobs,
       note(ii) {
         const it = stave.items[ii], x = L.items[ii].x;
         if (tab && it.kind === 'note') { const ys = tab[ii].map(t => tabY(t.s)); return { x, ys, y: ys[0], up: false, top: Math.min(...ys) - 8, bot: Math.max(...ys) + 8 }; }
         if (it.kind === 'rest') return { x, ys: [yOf(4)], y: yOf(4), top: yOf(1), bot: yOf(7), up: false };
+        if (it.xs && crossTarget(si, it.xs) >= 0) { const y = yOf(it.xs > 0 ? 10 : -2); return { x, ys: [y], y, up: it.xs < 0, top: y - 7, bot: y + 7 }; }
         const d = durOf(it.dur), steps = pitchesOf(it).map(p => pitchToStep(clefs[ii], p)), ys = steps.map(yOf), { up, len } = stemOf(steps, d, it.stem || E.vStem);
         return { x, ys, y: ys[0], up, top: Math.min(...ys) - (d.stem && up ? len : 7), bot: Math.max(...ys) + (d.stem && !up ? len : 7) };
       },
@@ -1567,6 +1631,7 @@ function render() {
         const x = L.items[ii].x, steps = it.kind === 'rest' ? [4] : pitchesOf(it).map(p => pitchToStep(clefs[ii], p));
         if (x < win.s || x >= win.e) return;  // on another line
         const g = el('g', { class: 'item' + (sel && sel.si === si && sel.ii === ii ? ' sel' : '') + (it.hide ? ' hidden' : ''), 'data-si': si, 'data-ii': ii }, svg);
+        if (it.xs && it.kind === 'note' && crossTarget(si, it.xs) >= 0) { xsJobs.push({ si, ii, k, svg, x, L, tgt: crossTarget(si, it.xs) }); return; }
         if (it.dur === 'measure') drawMeasureRest(g, x, it.count);
         else if (tab && it.kind === 'note') tab[ii].forEach(({ s, f }) => {
           el('rect', { x: x - 8, y: tabY(s) - 6.5, width: 16, height: 13, fill: 'var(--paper)' }, g);
@@ -1710,6 +1775,7 @@ function render() {
       };
       stave.marks.forEach((m, mi) => {
         if (!inWin(m)) return;
+        if (m.u && (fileOf(m.u) in ACCIDENTAL || fileOf(m.u) === 'Music-staccato.svg') && stave.items[idOf.get(m.a)]?.xs && crossTarget(si, stave.items[idOf.get(m.a)].xs) >= 0) return;  // drawn with the cross-staff note
         if (tab && m.u && (m.n === 'Tablature' || fileOf(m.u) in ACCIDENTAL)) return;  // tab draws its own TAB letters, and frets already say the pitch
         const g = el('g', { class: 'mark' + (selMark && selMark.si === si && selMark.mi === mi ? ' sel' : '') }, svg);
         if (k === 0 && isClefMark(m)) clefGs.push(g);  // copied to the start of the later lines
@@ -1915,6 +1981,7 @@ function render() {
       for (let a = 0; a < kinds.length; a++) if (kinds[a] === 'brace') { let b = a; while (kinds[b] === 'brace') b++; sign(j.wrap, svgs[a], svgs[b], 'brace', bracket ? 16 : 2); a = b; }
     }
   }
+  drawCrossStaff(xsJobs, xsBeamJobs, Ls);
   // a note just added: bring its line into view
   if (reveal) [...document.querySelectorAll(`#staves svg.stave[data-si="${reveal.si}"]`)].find(v => { const b = v.viewBox.baseVal; return reveal.x < b.x + b.width; })?.scrollIntoView({ block: 'nearest' });
   reveal = null;
@@ -2227,6 +2294,15 @@ const askNiente = cur => askChoice('Niente', [
   { q: 'Sign', key: 'sign', options: [{ v: 'o', label: '\u25CB', big: true, sub: 'circle' }, { v: 'ø', label: '\u00F8', big: true, sub: 'slashed circle' }, { v: 'n', label: 'n', big: true, sub: 'letter n' }] },
   { q: 'Direction', key: 'dir', options: [{ v: 'al', label: 'al niente', sub: 'the note fades away to nothing' }, { v: 'dal', label: 'dal niente', sub: 'the note grows out of nothing' }] },
 ], cur).then(r => r && r.sign + ' ' + r.dir);
+// Cross-staff: the selected note is drawn on the stave below (or above), still in its own voice and stave
+function crossMove(d) {
+  const st = sel && state.staves[sel.si], it = st?.items[sel.ii];
+  if (!it || it.kind !== 'note') return toast('Select a note first.');
+  const next = (it.xs || 0) + d;
+  if (next && crossTarget(sel.si, next) < 0) return toast(`There is no stave ${d > 0 ? 'below' : 'above'} to cross to.`);
+  commit(() => { if (next) it.xs = next; else delete it.xs; });
+  toast(next ? `Note drawn on the stave ${next > 0 ? 'below' : 'above'} (Alt+${d > 0 ? '↑' : '↓'} brings it back).` : 'Note back on its own stave.');
+}
 // Flip stem: the selected note's stem goes the other way; pressed again it is forced the first way, then back to automatic
 function flipStem() {
   const st = sel && state.staves[sel.si], it = st?.items[sel.ii];
@@ -2362,6 +2438,7 @@ document.addEventListener('keydown', e => {
   }
   if (sel) {
     const n = state.staves[sel.si].items.length;
+    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); return crossMove(e.key === 'ArrowDown' ? 1 : -1); }
     if (e.key === 'ArrowUp') { e.preventDefault(); return nudge(1); }
     if (e.key === 'ArrowDown') { e.preventDefault(); return nudge(-1); }
     if (e.key === 'ArrowLeft' && sel.ii > 0) { sel.ii--; return render(); }
@@ -3008,7 +3085,7 @@ const LANG = (() => {
       const toks = line.replace(/(^|\s)\/\/.*$/, '').trim().split(/\s+/).filter(Boolean);
       if (!toks.length) return;
       const st = { ...newStave(), items: [], marks: [] }, fail = t => { throw new Error(`line ${ln + 1}: "${t}" is not a code I know`); };
-      let dur = 'quarter', dot = false, pending = [], last = null, hideNext = false, stemNext = null;
+      let dur = 'quarter', dot = false, pending = [], last = null, hideNext = false, stemNext = null, xsNext = 0;
       const atBar = [], groups = [], open = [], counting = [];  // counting: groups given as a number of notes, TAIL(4), which may overlap others
       const attach = (sym, it) => st.marks.push({ ...sym, a: it.id });
       const addItem = it => {
@@ -3017,7 +3094,8 @@ const LANG = (() => {
         open.forEach(g => g.items.push(it));
         for (const g of counting) if (g.left > 0) { g.items.push(it); if (--g.left === 0) groups.push(g); }
         if (stemNext && it.kind === 'note') it.stem = stemNext;
-        stemNext = null;
+        if (xsNext && it.kind === 'note') it.xs = xsNext;
+        stemNext = null; xsNext = 0;
         if (hideNext) it.hide = true;  // a note written with ? at the end is hidden (still played)
         return it;
       };
@@ -3039,6 +3117,7 @@ const LANG = (() => {
         if (t) {
           let m;
           if ((m = t.match(/^STEM\((U|D)\)$/u))) stemNext = m[1].toLowerCase();
+          else if ((m = t.match(/^XS\((-?[1-3])\)$/u))) xsNext = +m[1];
           else if (st.items.length === 0 && t === 'V2' && ln > 0) st.voice = 2;
           else if (st.items.length === 0 && (t === '{' || t === '[')) st.join = t === '{' ? 'brace' : 'bracket';
           else if (own(BASE_CLEFS, t)) st.clef = BASE_CLEFS[t];
@@ -3182,6 +3261,7 @@ const LANG = (() => {
         const it = st.items[i], dc = Object.keys(DUR_CODES).find(k => DUR_CODES[k] === it.dur), on = c => mods[i].filter(x => x.pi === c).map(x => x.c);
         out.push(...before[i], ...opens[i]);
         if (it.stem) out.push(`STEM(${it.stem.toUpperCase()})`);
+        if (it.xs) out.push(`XS(${it.xs})`);
         if (it.dur === 'measure') out.push(`MMR(${it.count || 1})` + on(0).join(''));
         else if (it.kind === 'rest') out.push('R' + dc.slice(1) + (it.dot ? '.' : '') + on(0).join(''));
         else {
@@ -3244,6 +3324,7 @@ function cleanScore(data) {
         }
         if (it.dot === true && it.dur !== 'measure') o.dot = true;
         if (it.kind === 'note' && (it.stem === 'u' || it.stem === 'd')) o.stem = it.stem;
+        if (it.kind === 'note' && Number.isInteger(it.xs) && it.xs && Math.abs(it.xs) <= 3) o.xs = it.xs;  // drawn on the stave below (or above)
         if (it.hide === true) o.hide = true;  // drawn faintly in the editor, not at all when printed; still played
         if (it.dur === 'measure') o.count = int(it.count, 1, 999, 4);
         if (it.kind === 'note' && Array.isArray(it.str)) o.str = it.str.slice(0, 13).map(v => int(v, 0, 10, 0));
@@ -3363,7 +3444,7 @@ function readMusicXML(text) {
     const total = lens.length ? starts[lens.length - 1] + Math.max(lens[lens.length - 1].len, lens[lens.length - 1].cap) : 0;
 
     // second pass: the notes, one track per staff and voice
-    const staffs = {}, tracks = new Map(), pendDyn = {}, wedges = {};
+    const staffs = {}, tracks = new Map(), pendDyn = {}, wedges = {}, homeStaff = {};
     let key = null, keyNow = null, time = null, timeSym = null, nStaves = 1;
     const staffOf = n => staffs[n] || (staffs[n] = { cur: { clef: 'treble', clefVar: null }, first: null, tab: false, tuning: null, perc: false });
     const pedals = {}, pendText = {};  // staff -> pedal waiting for its notes; words waiting for the next note
@@ -3491,7 +3572,9 @@ function readMusicXML(text) {
           if (loc === 'right' && mi === measures.length - 1 && val(ch, 'bar-style') === 'light-heavy') score.final = true;
         } else if (name === 'note') {
           const chord = !!kid(ch, 'chord'), dur = +val(ch, 'duration') || 0;
-          const staff = +val(ch, 'staff') || 1, t = track(staff, val(ch, 'voice') || '1'), s = staffOf(staff);
+          // a voice belongs to the staff of its first note; its notes written on the other staff are cross-staff (xs: staves down)
+          const staff = +val(ch, 'staff') || 1, vo = val(ch, 'voice') || '1', home = homeStaff[vo] ??= staff, xs = staff - home;
+          const t = track(home, vo), s = staffOf(staff);
           const onset = mStart + (cur - (chord ? t.lastDur || 0 : 0)) / div2 / 4;
           if (!chord) cur += dur;
           t.lastDur = dur;
@@ -3529,7 +3612,7 @@ function readMusicXML(text) {
           const exact = type && dots <= 1 && (!real || Math.abs(val0 * ratio - real) <= 1.5 / div2 / 4) && into + val0 * ratio <= c + 1e-6, scale = exact ? ratio : 1;
           const make = pc => {
             const item = { kind: rest || p == null ? 'rest' : 'note', dur: pc.dur, id: newId(), ...(pc.dot ? { dot: true } : {}) };
-            if (item.kind === 'note') { item.p = p; if (s.tab) item.str = [str]; }
+            if (item.kind === 'note') { item.p = p; if (s.tab) item.str = [str]; if (xs && !s.tab && !s.perc) item.xs = xs; }
             return { item, want: item.kind === 'note' && !s.perc && want != null ? [want] : null };
           };
           const startIdx = t.made.length;
@@ -3561,7 +3644,7 @@ function readMusicXML(text) {
             if (ty === 'start') t.trem = { i: startIdx, num: Math.min(5, +tr.textContent || 3) };
             else if (ty === 'stop' && t.trem) { t.marks.push({ d: 'trem', a: t.made[t.trem.i].item.id, span: 1, num: t.trem.num }); t.trem = null; }
           }
-          if (x.item.kind === 'note' && !s.perc && !s.tab) {
+          if (x.item.kind === 'note' && !s.perc && !s.tab && !xs) {
             const c = s.cur.clef, was = t.clef || (s.first || s.cur).clef;
             if (c !== was) t.marks.push({ d: 'clefAt', a: x.item.id, var: c });
             t.clef = c;
