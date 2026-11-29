@@ -621,10 +621,15 @@ const NATIVE = {
   clefAt: { anchor: 'note', draw(g, m, E) {
     // a clef change: a full-size clef (as at the start of the stave) just before the note it starts from
     const i = E.idx(m), c = CLEFS[m.var]; if (i < 0 || !c) return null;
-    const x = m.after ? E.note(i).x + 16 : E.note(i).x - 46 - (E.graceRoom.get(m.a) || 0) - keyAtWidth(E.stave, i);
+    // a voice drawn on another stave shares its clef: the stave's own clef change is drawn, not a second copy
+    if (E.stave.voice && (state.staves[baseOf(E.si)].marks || []).some(b => b.d === 'clefAt' && b.var === m.var)) return null;
+    let x;
+    if (m.after) x = E.note(i).x + 22;
+    else if (i > 0 && barStartClefs(E.stave).has(m)) { const px = E.note(i - 1).x, bar = E.barXs.find(b => b > px + 1) ?? E.note(i).x; x = bar - CLEF_W + 8; }  // just before the barline
+    else x = E.note(i).x - CLEF_W - (E.graceRoom.get(m.a) || 0) - keyAtWidth(E.stave, i) - accRoomOf(E.stave, m.a);
     const og = { G8vb: '\u{1D120}', G8va: '\u{1D11F}', F8vb: '\u{1D124}', F8va: '\u{1D123}' }[m.cv];
     txt(g, x, yOf(c.at), og || c.glyph, { font: 'Noto Music', size: 52, italic: false, bold: false, anchor: 'start' });
-    if (m.cv === 'G15mb' || m.cv === 'G15ma') txt(g, x + 17, m.cv === 'G15mb' ? yOf(13.3) : yOf(-3.2), '15', { size: 11, italic: false });
+    if (m.cv === 'G15mb' || m.cv === 'G15ma') txt(g, x + 19, m.cv === 'G15mb' ? yOf(11.2) : yOf(-4.4), '15', { size: 12, italic: false });
     return box(x - 2, yOf(-3), x + 34, yOf(11));
   } },
   keyAt: { anchor: 'note', draw(g, m, E) {
@@ -739,7 +744,7 @@ const NATIVE = {
       const at = v[0] === 'F' ? 7.6 : 6;
       if (v === 'GG') { txt(g, 14, yOf(at), glyph, { font: 'Noto Music', size: 52, italic: false, bold: false, anchor: 'start' }); }
       txt(g, v === 'GG' ? 28 : 20, yOf(at), glyph, { font: 'Noto Music', size: 52, italic: false, bold: false, anchor: 'start' });
-      if (v.startsWith('G15')) txt(g, 37, v === 'G15mb' ? yOf(13.3) : yOf(-3.2), '15', { size: 11, italic: false });
+      if (v.startsWith('G15')) txt(g, 39, v === 'G15mb' ? yOf(11.2) : yOf(-4.4), '15', { size: 12, italic: false });
     } else {
       const t = one ? yOf(2.6) : yOf(2), b = one ? yOf(5.4) : yOf(6);
       if (v === 'neutralBox') el('rect', { x: 30, y: t, width: 14, height: b - t, fill: 'none', stroke: 'currentColor', 'stroke-width': 2.5 }, g);
@@ -1160,16 +1165,31 @@ function repeatDots(g, x) {
 const gk = t => t.toFixed(6);
 // room a note's grace notes need in front of it
 const graceRoom = st => new Map(st.marks.filter(m => m.d === 'grace' && m.gp?.length).map(m => [m.a, 13 * m.gp.length + 8]));
+// a clef change on the first note of a bar goes before the barline, as engravers place it
+const CLEF_W = 54;
+function barStartClefs(st) {
+  const [n, d] = st.time.split('/').map(Number), cap = n / d, tup = tupletScales(st), first = new Set();
+  let fill = 0;
+  st.items.forEach((it, i) => { if (i > 0 && fill < 1e-9) first.add(it.id); fill += it.dur === 'measure' ? cap : itemVal(it) * tup[i]; if (fill >= cap - 1e-9) fill = 0; });
+  return new Set(st.marks.filter(m => m.d === 'clefAt' && !m.after && first.has(m.a)));
+}
+// room the accidental(s) of a note take in front of it
+const accRoomOf = (st, id) => st.marks.some(m => m.a === id && m.u && fileOf(m.u) in ACCIDENTAL) ? 16 : 0;
 // room in front of a note for its grace notes and a clef change
-const frontRoom = st => { const r = graceRoom(st), idx = new Map(st.items.map((it, i) => [it.id, i]));
-  for (const m of st.marks) if (m.d === 'clefAt' && !m.after) r.set(m.a, (r.get(m.a) || 0) + 46);
+const frontRoom = st => { const r = graceRoom(st), idx = new Map(st.items.map((it, i) => [it.id, i])), atBar = barStartClefs(st);
+  for (const m of st.marks) if (m.d === 'clefAt' && !m.after && !atBar.has(m)) r.set(m.a, (r.get(m.a) || 0) + CLEF_W + accRoomOf(st, m.a));
   for (const m of st.marks) if (m.d === 'keyAt' && idx.has(m.a)) r.set(m.a, (r.get(m.a) || 0) + keyAtWidth(st, idx.get(m.a)));
   const accN = new Map();  // a chord's accidentals stack leftwards in columns: room for the extra columns
   for (const m of st.marks) if (m.u && fileOf(m.u) in ACCIDENTAL && idx.has(m.a)) accN.set(m.a, (accN.get(m.a) || 0) + 1);
   for (const [a, n] of accN) if (n > 1) r.set(a, (r.get(a) || 0) + Math.min(3, n - 1) * 11);
   return r; };
 // room after a note for a clef that follows it at the end of a stave
-const backRoom = st => new Map(st.marks.filter(m => m.d === 'clefAt' && m.after).map(m => [m.a, 46]));
+const backRoom = st => {
+  const r = new Map(st.marks.filter(m => m.d === 'clefAt' && m.after).map(m => [m.a, CLEF_W]));
+  const idx = new Map(st.items.map((it, i) => [it.id, i]));
+  for (const m of barStartClefs(st)) { const p = st.items[idx.get(m.a) - 1]; if (p) r.set(p.id, (r.get(p.id) || 0) + CLEF_W - 8); }  // before the barline
+  return r;
+};
 function barGrid(staves) {
   const bars = [], start = Math.max(...staves.map(st => layout(st, 0).prefixX));
   const repStart = new Set(), repEnd = new Set();
