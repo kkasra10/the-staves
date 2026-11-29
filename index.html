@@ -1509,6 +1509,20 @@ function render() {
     ls.forEach((l, k) => { l.width = w; Ls[si + k] = l; });
     si = last + 1;
   }
+  // two voices on one stave: where their heads would clash (a second apart, or the same note with a different head or dot),
+  // voice 2's note moves to the right of voice 1's, as engravers do; the same note with the same head is shared (one head, two stems)
+  state.staves.forEach((st, si) => {
+    if (!st.voice || isTab(st)) return;
+    const b = baseOf(si), bs = state.staves[b], bc = clefsOf(bs), vc = clefsOf(st), at = new Map();
+    bs.items.forEach((it, i) => { if (it.kind === 'note' && !it.hide && !it.xs) at.set(Math.round(Ls[b].items[i].x), i); });
+    st.items.forEach((it, i) => {
+      if (it.kind !== 'note' || it.hide || it.xs) return;
+      const j = at.get(Math.round(Ls[si].items[i].x)); if (j == null) return;
+      const o = bs.items[j], sa = pitchesOf(o).map(p => pitchToStep(bc[j], p)), sb = pitchesOf(it).map(p => pitchToStep(vc[i], p));
+      const same = durOf(o.dur).filled === durOf(it.dur).filled && durOf(o.dur).stem && durOf(it.dur).stem && !!o.dot === !!it.dot;
+      if (sa.some(x => sb.some(y => Math.abs(x - y) === 1 || (x === y && !same)))) Ls[si].items[i].x += 15;
+    });
+  });
   // each system is cut into lines that fit the page, always at a barline (a line holds at least one bar, shrunk if it must)
   const Wins = [];
   for (let si = 0; si < state.staves.length;) {
