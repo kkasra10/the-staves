@@ -1843,7 +1843,8 @@ function render() {
       });
 
       // insertion point: after the selected symbol on this stave, else at the end
-      const insAt = sel && sel.si === si ? sel.ii + 1 : stave.items.length, insClef = clefs[insAt - 1] || stave.clef;
+      const insAt = sel && sel.si === si ? sel.ii + 1 : stave.items.length, afterClef = stave.marks.find(m => m.d === 'clefAt' && m.after && m.a === stave.items[insAt - 1]?.id && own(CLEFS, m.var)),
+        insClef = afterClef ? afterClef.var : clefs[insAt - 1] || stave.clef;  // a clef put after the last note holds for the note added next
       const insX = insAt < stave.items.length ? (L.items[insAt - 1].x + L.items[insAt].x) / 2 : L.tailX;
       const ghost = el('g', { opacity: .4, 'pointer-events': 'none' }, svg);
       const svgPoint = e => { const r = svg.getBoundingClientRect(); return { x: (e.clientX - r.left) * ((win.e - win.s) / r.width) + win.s, y: (e.clientY - r.top) * (V.h / r.height) + V.y0 }; };
