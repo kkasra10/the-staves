@@ -2558,7 +2558,7 @@ function startPlayback() {
     if (vol < 1e-3) return;  // after niente
     const end = at + Math.max(0.05, dur - 0.02);
     if (o.perc) {
-      if (DRUM_AT[midi]) return drumHit(ctx, master, DRUM_AT[midi], at, Math.min(1.5, vol * 2), dur);  // a drum stave's notes sound as the kit's drums
+      if (DRUM_AT[midi]) return drumHit(ctx, master, DRUM_AT[midi], at, vol * 0.6 / loudness(f), dur);  // a drum stave's notes sound as the kit's drums, at the level of the other instruments so fff still has room to grow
       // unpitched staves: a noise hit, higher notes brighter
       if (!noise) { noise = ctx.createBuffer(1, ctx.sampleRate * 0.5, ctx.sampleRate); const ch = noise.getChannelData(0); for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1; }
       const src = ctx.createBufferSource(), bp = ctx.createBiquadFilter();
