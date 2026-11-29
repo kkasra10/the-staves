@@ -315,6 +315,7 @@
         <label class="opt"><input type="checkbox" id="instCount" checked> Count-in</label>
         <button class="btn rec" id="instRec">● Record</button>
       </span>
+      <label class="opt" id="instDrumKeysWrap">Keys <select id="instDrumKeys" aria-label="Computer keys for the drums"><option value="kit">Kit layout</option><option value="alt">Alternative</option></select></label>
       <span class="opt" id="instOct"><button class="btn" id="instDown" title="Show lower octaves">◀</button><span id="instOctLbl"></span><button class="btn" id="instUp" title="Show higher octaves">▶</button></span>
       <button class="close" id="instClose" aria-label="Close instruments">×</button>
     </div>
@@ -2091,7 +2092,7 @@ document.getElementById('clear').onclick = () => { sel = selMark = null; commit(
 // Sound for the whole score: sets every stave's instrument at once (drum staves keep the kit); single staves can be changed after
 function syncSoundAll() {
   const box = document.getElementById('soundAll'), tuned = state.staves.filter(st => !isPercStave(st)), used = new Set(tuned.map(st => st.sound || 'basic'));
-  const now = used.size === 1 ? [...used][0] : 'mixed';
+  const now = used.size === 1 ? [...used][0] : used.size ? 'mixed' : 'basic';
   const html = soundOptions(now, now === 'mixed' ? '<option value="mixed">Mixed</option>' : '');
   if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
   box.value = now; box.disabled = !tuned.length;
@@ -3453,6 +3454,14 @@ const DRUM_KIT = {
   tom1: { name: 'High tom', p: 37, key: 'KeyF' }, tom2: { name: 'Mid tom', p: 36, key: 'KeyG' }, tom3: { name: 'Floor tom', p: 33, key: 'KeyH' },
   snare: { name: 'Snare', p: 35, key: 'KeyD' }, kick: { name: 'Kick', p: 31, key: 'KeyX' },
 };
+// computer keys for the kit: 'kit' follows the kit's shape (top row cymbals, middle row hands, bottom row feet); 'alt' is a second layout
+const DRUM_KEYMAPS = {
+  kit: { name: 'Kit layout', keys: Object.fromEntries(Object.entries(DRUM_KIT).map(([k, d]) => [k, d.key])) },
+  alt: { name: 'Alternative', keys: { kick: 'KeyG', snare: 'KeyD', tom3: 'KeyJ', tom2: 'KeyR', tom1: 'KeyY', crash: 'KeyW', ride: 'KeyO', hho: 'KeyQ', hhc: 'KeyA', hhp: 'KeyZ' } },
+};
+let drumKeys = 'kit';
+try { if (localStorage.getItem('the-staves-drumkeys') === 'alt') drumKeys = 'alt'; } catch {}
+const drumKey = d => DRUM_KEYMAPS[drumKeys].keys[d];
 // the drum a percussion stave's written note stands for, by its MIDI number (open hi-hat shares the closed one's place)
 const DRUM_AT = {};
 for (const [k, d] of Object.entries(DRUM_KIT)) { const m = 12 * (Math.floor(d.p / 7) + 1) + SEMIS[d.p % 7]; if (!(m in DRUM_AT)) DRUM_AT[m] = k; }
@@ -4020,7 +4029,7 @@ function drawKit(host) {
       el('circle', { cx, cy, r: 3, fill: '#5b4210' }, g);
     }
     const ly = shell === 'kick' ? cy + 4 : shell === 'pedal' ? cy + ry + 14 : shell === 'cym' ? cy + ry + 14 : shell === 'hat' ? cy + 22 : cy + ry * 1.45 + 12;
-    txt(g, cx, ly, `${d.name} (${keyLabel(d.key)})`, { size: 11, italic: false, font: 'Inter, sans-serif' }).setAttribute('fill', shell === 'kick' ? '#f1e6d3' : '#e9dfcd');
+    txt(g, cx, ly, `${d.name} (${keyLabel(drumKey(kind))})`, { size: 11, italic: false, font: 'Inter, sans-serif' }).setAttribute('fill', shell === 'kick' ? '#f1e6d3' : '#e9dfcd');
   }
   bindPress(svg, e => { const p = e.target.closest('.dpad'); return p && { drum: p.dataset.d }; });
   host.appendChild(svg);
@@ -4070,7 +4079,7 @@ function instHelp() {
   const where = pianoPair(t) ? `staves ${t + 1}–${t + 2} (split at middle C)` : `stave ${t + 1}`;
   if (inst.mode === 'live') return instSay(`Live: press Record, wait for the count-in, then play. Tempo comes from the ♩ = box; rhythm is rounded to the nearest ${UK_NAME[DURS.find(d => d.val === inst.grid).id]}. Writes to ${where}.`);
   const how = k === 'keys' ? 'Click keys or type A–\' (Z/X change octave)' : k === 'drums' ? 'Hit the pads or press the letters shown' : k === 'bowed' ? 'Tap a string where your finger goes (the pale lines are first-position finger tapes; left of the nut = open string)' : 'Tap a string at a fret (left of the nut = open string)';
-  instSay(`${how}. Each press writes a ${name} to ${where}; ${inst.chord ? 'Chord is on: build the chord, then press Add chord (Enter)' : 'hold several at once for a chord'}. R adds a rest.`);
+  instSay(`${how}. Each press writes a ${name} to ${where}; ${inst.chord ? 'Chord is on: build the chord, then press Add chord (Enter)' : 'hold several at once for a chord'}.${k === 'drums' && drumKeys === 'alt' ? ' The Rest button adds a rest (R is the mid tom).' : ' R adds a rest.'}`);
 }
 function instBar() {
   const k = I().kind, live = inst.mode === 'live';
@@ -4084,6 +4093,8 @@ function instBar() {
   const rec = document.getElementById('instRec');
   rec.textContent = inst.rec ? '■ Stop' : '● Record'; rec.classList.toggle('on', !!inst.rec);
   document.getElementById('instOct').hidden = k !== 'keys';
+  document.getElementById('instDrumKeysWrap').hidden = k !== 'drums';
+  document.getElementById('instDrumKeys').value = drumKeys;
   document.getElementById('instDot').setAttribute('aria-pressed', dotted);
   instHelp();
 }
@@ -4133,6 +4144,11 @@ function buildInst() {
   document.getElementById('instChord').onclick = () => { inst.chord = !inst.chord; inst.pending.clear(); instBar(); instMarks(); };
   document.getElementById('instAdd').onclick = addPending;
   document.getElementById('instRest').onclick = () => instWrite([]);
+  document.getElementById('instDrumKeys').onchange = e => {
+    drumKeys = e.target.value === 'alt' ? 'alt' : 'kit';
+    try { localStorage.setItem('the-staves-drumkeys', drumKeys); } catch {}
+    instDraw(); instHelp();
+  };
   document.getElementById('instRec').onclick = () => inst.rec ? recStop() : recStart();
   document.getElementById('instGrid').onchange = e => { inst.grid = 1 / +e.target.value; instHelp(); };
   document.getElementById('instCount').onchange = e => inst.countIn = e.target.checked;
@@ -4165,7 +4181,7 @@ function buildInst() {
   const keyNote = e => {
     const k = I().kind;
     if (k === 'keys') { const i = PIANO_KEYS.indexOf(e.code); return i >= 0 ? { midi: 12 * (inst.kb + 1) + i } : null; }
-    if (k === 'drums') { const d = Object.keys(DRUM_KIT).find(d => DRUM_KIT[d].key === e.code); return d ? { drum: d } : null; }
+    if (k === 'drums') { const d = Object.keys(DRUM_KIT).find(d => drumKey(d) === e.code); return d ? { drum: d } : null; }
     return null;
   };
   document.addEventListener('keydown', e => {
