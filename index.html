@@ -54,7 +54,28 @@
   svg.stave .item.playing { color: var(--accent); }
   .btn.danger:hover:not(:disabled) { background: #b91c1c; border-color: #b91c1c; color: #fff; }
   .spacer { flex: 1; }
+  .toolbar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .toolbar .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .toolbar .palette { gap: 10px 22px; }
+  /* joined button groups: one outline, thin dividers */
+  .seg { display: inline-flex; align-items: center; }
+  .seg > * { border-radius: 0; margin-left: -1px; }
+  .seg > :first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
+  .seg > :last-child { border-radius: 0 8px 8px 0; }
+  .seg > :only-child { border-radius: 8px; }
+  .seg > [hidden] { display: none; }
+  .seg > .btn:hover:not(:disabled), .seg > .btn[aria-pressed="true"] { position: relative; z-index: 1; }
+  .btn.play { min-width: 92px; justify-content: center; }
+  /* the File menu */
+  .menu { position: relative; }
+  .menu-pop { display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 190px; flex-direction: column; gap: 2px; padding: 6px;
+    background: var(--paper); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.15); }
+  .menu.open .menu-pop { display: flex; }
+  .menu-pop .btn { border-color: transparent; justify-content: flex-start; height: 36px; width: 100%; }
+  .menu-pop .btn:hover:not(:disabled) { background: var(--accent-soft); border-color: transparent; }
+  #selGroup { padding-top: 8px; border-top: 1px dashed var(--border); flex-wrap: wrap; }
   #selGroup[hidden] { display: none; }
+  .toolbar [hidden] { display: none !important; }
 
   main { padding: 20px 24px 60px; max-width: 1200px; margin: 0 auto; }
   .stave-wrap { background: var(--paper); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 16px; overflow: hidden; }
@@ -202,6 +223,11 @@
     .toolbar { position: fixed; top: auto; bottom: 0; left: 0; right: 0; flex-wrap: nowrap; overflow-x: auto; gap: 10px;
       padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); border-bottom: none; }
     .group label, .spacer { display: none; }
+    .toolbar { flex-direction: row; align-items: center; }
+    .toolbar .row, .toolbar .menu, .toolbar .menu-pop { display: contents; }
+    #fileMenuBtn { display: none; }
+    .menu-pop .btn { width: auto; height: 46px; border-color: var(--border); }
+    #selGroup { padding-top: 0; border-top: none; flex-wrap: nowrap; }
     .tool { width: 42px; height: 46px; }
     .btn { height: 46px; padding: 0 12px; }
     .hint .desk { display: none; }
@@ -220,6 +246,9 @@
   .toolbar.pinned { position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 20; flex-wrap: nowrap; overflow-x: auto;
     border-top: 1px solid var(--border); border-bottom: none; transform-origin: 0 100%; padding: 8px 12px; }
   .toolbar.pinned .group label, .toolbar.pinned .spacer { display: none; }
+  .toolbar.pinned { flex-direction: row; align-items: center; }
+  .toolbar.pinned .row, .toolbar.pinned .menu, .toolbar.pinned .menu-pop { display: contents; }
+  .toolbar.pinned #fileMenuBtn { display: none; }
   .toolbar.pinned #libToggle { display: inline-flex; }
   aside.library.pinned { position: fixed; z-index: 19; left: 0; right: 0; top: auto; bottom: 66px; width: auto; height: 58vh;
     border-left: none; border-top: 1px solid var(--border); border-radius: 14px 14px 0 0; box-shadow: 0 -10px 30px rgba(0,0,0,.2);
@@ -262,6 +291,7 @@
 <header><h1>THE-<span>Staves</span></h1><small>music notation plotter</small></header>
 
 <div class="toolbar">
+  <div class="row palette">
   <div class="group" id="notes"><label>Notes</label></div>
   <div class="group" id="rests"><label>Rests</label></div>
   <div class="group"><label>Edit</label>
@@ -270,6 +300,39 @@
     </button>
   </div>
   <button class="btn" id="libToggle" title="Open the symbol library">♫ Symbols</button>
+  </div>
+  <div class="row actions">
+  <div class="seg">
+    <button class="btn" id="undo" title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
+    <button class="btn" id="redo" title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
+  </div>
+  <div class="seg">
+    <button class="btn play" id="play" title="Play the music (Space)">▶ Play</button>
+    <button class="btn" id="pause" title="Pause / resume (P)" aria-pressed="false" hidden>⏸ Pause</button>
+    <button class="btn" id="findPlaying" title="Jump to the note being played (F)" hidden>⌖ Find</button>
+    <label class="tempo" title="Playback speed in beats per minute">♩ =<input id="tempo" type="number" min="20" max="400" step="1" inputmode="numeric" aria-label="Beats per minute"></label>
+  </div>
+  <div class="seg">
+    <button class="btn" id="voice2" aria-pressed="false" title="Write into voice 2 (stems down) of staves that have one (V)">Voice 2</button>
+    <button class="btn" id="merge" aria-pressed="false" title="Show the staves as one clean score, without their settings rows">⧉ Merge</button>
+    <button class="btn" id="liveToggle" aria-pressed="false" title="Write the score as Staves code; the staves update as you type">✎ Live code</button>
+    <button class="btn" id="instToggle" aria-pressed="false" title="Play a piano, guitar, violin or drum kit; what you play is written on a stave">♪ Instruments</button>
+  </div>
+  <label class="tempo" title="Play every stave as this instrument; each stave's own Sound setting can still change it afterwards">Sound <select id="soundAll" aria-label="Sound for the whole score"></select></label>
+  <label class="tempo" title="Bar numbers: at the start of each line, over every bar, or none">Bar no. <select id="barNums" aria-label="Bar numbers"><option value="off">Off</option><option value="lines">Each line</option><option value="all">Every bar</option></select></label>
+  <div class="spacer"></div>
+  <div class="menu" id="fileMenu">
+    <button class="btn" id="fileMenuBtn" aria-haspopup="true" aria-expanded="false" title="Open, save and export">File ▾</button>
+    <div class="menu-pop" role="menu">
+      <button class="btn" id="openFile" title="Open a score file (THE-Staves .json or .staves, or MusicXML .mxl / .musicxml)">⬆ Open…</button>
+      <button class="btn" id="saveFile" title="Download this score as a file">⬇ Save score</button>
+      <button class="btn" id="saveCode" title="Download this score as Staves code (.staves)">⬇ Save as code</button>
+      <button class="btn" id="exportAudio" title="Download the music as an audio file (WAV), played with the staves' sounds. Only share audio of music you have the rights to.">⬇ Export audio</button>
+      <button class="btn danger" id="clear" title="Clear all staves">✕ Clear all</button>
+    </div>
+  </div>
+  <input type="file" id="fileInput" accept=".json,.staves,.txt,.mxl,.musicxml,.xml,application/json,text/plain,application/vnd.recordare.musicxml,application/vnd.recordare.musicxml+xml" hidden>
+  </div>
   <div class="group" id="selGroup" hidden><label>Selected</label>
     <button class="btn" id="selUp" title="Raise pitch / move up (↑)">▲</button>
     <button class="btn" id="selDown" title="Lower pitch / move down (↓)">▼</button>
@@ -283,25 +346,6 @@
     <button class="btn" id="selBigger" title="Bigger (+)" hidden>A+</button>
     <button class="btn" id="selDel" title="Delete (Backspace)">Delete</button>
   </div>
-  <div class="spacer"></div>
-  <button class="btn play" id="play" title="Play the music (Space)">▶ Play</button>
-  <button class="btn" id="pause" title="Pause / resume (P)" aria-pressed="false" hidden>⏸ Pause</button>
-  <button class="btn" id="findPlaying" title="Jump to the note being played (F)" hidden>⌖ Find</button>
-  <label class="tempo" title="Playback speed in beats per minute">♩ =<input id="tempo" type="number" min="20" max="400" step="1" inputmode="numeric" aria-label="Beats per minute"></label>
-  <button class="btn" id="undo" title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
-  <button class="btn" id="redo" title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
-  <button class="btn danger" id="clear" title="Clear all staves">Clear all</button>
-  <label class="tempo" title="Play every stave as this instrument; each stave's own Sound setting can still change it afterwards">Sound <select id="soundAll" aria-label="Sound for the whole score"></select></label>
-  <label class="tempo" title="Bar numbers: at the start of each line, over every bar, or none">Bar no. <select id="barNums" aria-label="Bar numbers"><option value="off">Off</option><option value="lines">Each line</option><option value="all">Every bar</option></select></label>
-  <button class="btn" id="voice2" aria-pressed="false" title="Write into voice 2 (stems down) of staves that have one (V)">Voice 2</button>
-  <button class="btn" id="merge" aria-pressed="false" title="Show the staves as one clean score, without their settings rows">⧉ Merge</button>
-  <button class="btn" id="saveFile" title="Download this score as a file">⬇ Save</button>
-  <button class="btn" id="exportAudio" title="Download the music as an audio file (WAV), played with the staves' sounds. Only share audio of music you have the rights to.">⬇ Audio</button>
-  <button class="btn" id="instToggle" aria-pressed="false" title="Play a piano, guitar, violin or drum kit; what you play is written on a stave">♪ Instruments</button>
-  <button class="btn" id="liveToggle" aria-pressed="false" title="Write the score as Staves code; the staves update as you type">✎ Live code</button>
-  <button class="btn" id="saveCode" title="Download this score as Staves code (.staves)">⬇ Code</button>
-  <button class="btn" id="openFile" title="Open a score file (THE-Staves .json or .staves, or MusicXML .mxl / .musicxml)">⬆ Open</button>
-  <input type="file" id="fileInput" accept=".json,.staves,.txt,.mxl,.musicxml,.xml,application/json,text/plain,application/vnd.recordare.musicxml,application/vnd.recordare.musicxml+xml" hidden>
 </div>
 
 <div class="layout">
@@ -2432,6 +2476,14 @@ document.getElementById('undo').onclick = undo;
 document.getElementById('redo').onclick = redo;
 document.getElementById('selUp').onclick = () => selMark ? moveMark(-1) : nudge(1);
 document.getElementById('selDown').onclick = () => selMark ? moveMark(1) : nudge(-1);
+{
+  const menu = document.getElementById('fileMenu'), mb = document.getElementById('fileMenuBtn');
+  const set = on => { menu.classList.toggle('open', on); mb.setAttribute('aria-expanded', on); };
+  mb.onclick = e => { e.stopPropagation(); set(!menu.classList.contains('open')); };
+  menu.querySelector('.menu-pop').addEventListener('click', () => set(false));
+  document.addEventListener('click', e => { if (!menu.contains(e.target)) set(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') set(false); });
+}
 document.getElementById('selEdit').onclick = editSelected;
 function toggleHide() {
   const it = sel && state.staves[sel.si]?.items[sel.ii];
@@ -3879,7 +3931,7 @@ document.getElementById('exportAudio').onclick = async () => {
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     toast(`Saved ${name}.wav (${Math.round(audio.duration)} s, ${(blob.size / 1e6).toFixed(1)} MB). Only share it if you have the rights to the music.`);
   } catch (err) { toast('Could not export the audio: ' + err.message); }
-  finally { exporting = false; b.disabled = false; b.textContent = '⬇ Audio'; }
+  finally { exporting = false; b.disabled = false; b.textContent = '⬇ Export audio'; }
 };
 // the piece's title and composer, above the staves
 for (const [id, k] of [['scoreTitle', 'title'], ['scoreComposer', 'composer']]) {
