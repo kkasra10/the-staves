@@ -328,6 +328,7 @@
         <label class="opt"><input type="checkbox" id="instCount" checked> Count-in</label>
         <button class="btn rec" id="instRec">● Record</button>
       </span>
+      <label class="opt" id="instPianoLblWrap">Labels <select id="instPianoLbl" aria-label="What the piano keys show"><option value="keys">Computer keys</option><option value="notes">Note names</option></select></label>
       <label class="opt" id="instDrumKeysWrap">Keys <select id="instDrumKeys" aria-label="Computer keys for the drums"><option value="kit">Kit layout</option><option value="alt">Alternative</option></select></label>
       <span class="opt" id="instOct"><button class="btn" id="instDown" title="Show lower octaves">◀</button><span id="instOctLbl"></span><button class="btn" id="instUp" title="Show higher octaves">▶</button></span>
       <button class="close" id="instClose" aria-label="Close instruments">×</button>
@@ -3945,6 +3946,8 @@ const DRUM_KEYMAPS = {
 };
 let drumKeys = 'kit';
 try { if (localStorage.getItem('the-staves-drumkeys') === 'alt') drumKeys = 'alt'; } catch {}
+let pianoLbl = 'keys';  // what the piano keys are labelled with: the computer key that plays them, or their note name
+try { if (localStorage.getItem('the-staves-pianolbl') === 'notes') pianoLbl = 'notes'; } catch {}
 const drumKey = d => DRUM_KEYMAPS[drumKeys].keys[d];
 // the drum a percussion stave's written note stands for, by its MIDI number (open hi-hat shares the closed one's place)
 const DRUM_AT = {};
@@ -4408,7 +4411,8 @@ function drawPiano(host) {
   el('rect', { x: 0, y: 0, width: w, height: top - 6, fill: 'url(#pkWood)', rx: 6 }, svg);
   el('rect', { x: 0, y: top - 6, width: w, height: 6, fill: '#7d1b1b' }, svg);
   txt(svg, 10, 17, `${I().name} · C${inst.oct}–C${inst.oct + octs}`, { size: 11, italic: false, anchor: 'start', font: 'Inter, sans-serif' }).setAttribute('fill', '#d8c7a8');
-  const kbLo = 12 * (inst.kb + 1), keyOf = m => m - kbLo >= 0 && m - kbLo < PIANO_KEYS.length ? keyLabel(PIANO_KEYS[m - kbLo]) : '';
+  const kbLo = 12 * (inst.kb + 1), NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+  const keyOf = m => pianoLbl === 'notes' ? NAMES[m % 12] + (m % 12 === 0 ? '' : Math.floor(m / 12) - 1) : m - kbLo >= 0 && m - kbLo < PIANO_KEYS.length ? keyLabel(PIANO_KEYS[m - kbLo]) : '';
   whites.forEach((m, i) => {
     const r = el('rect', { x: i * ww + 0.5, y: top, width: ww - 1, height: kh, rx: 3, fill: 'url(#pkW)', stroke: '#8f897d', 'stroke-width': 0.8, class: 'pk w', 'data-m': m }, svg);
     r.style.setProperty('--x', 0);
@@ -4578,6 +4582,8 @@ function instBar() {
   rec.textContent = inst.rec ? '■ Stop' : '● Record'; rec.classList.toggle('on', !!inst.rec);
   document.getElementById('instOct').hidden = k !== 'keys';
   document.getElementById('instDrumKeysWrap').hidden = k !== 'drums';
+  document.getElementById('instPianoLblWrap').hidden = k !== 'keys';
+  document.getElementById('instPianoLbl').value = pianoLbl;
   document.getElementById('instDrumKeys').value = drumKeys;
   document.getElementById('instDot').setAttribute('aria-pressed', dotted);
   instHelp();
@@ -4628,6 +4634,11 @@ function buildInst() {
   document.getElementById('instChord').onclick = () => { inst.chord = !inst.chord; inst.pending.clear(); instBar(); instMarks(); };
   document.getElementById('instAdd').onclick = addPending;
   document.getElementById('instRest').onclick = () => instWrite([]);
+  document.getElementById('instPianoLbl').onchange = e => {
+    pianoLbl = e.target.value === 'notes' ? 'notes' : 'keys';
+    try { localStorage.setItem('the-staves-pianolbl', pianoLbl); } catch {}
+    instDraw();
+  };
   document.getElementById('instDrumKeys').onchange = e => {
     drumKeys = e.target.value === 'alt' ? 'alt' : 'kit';
     try { localStorage.setItem('the-staves-drumkeys', drumKeys); } catch {}
