@@ -1694,7 +1694,7 @@ function render() {
     while (state.staves[layer[layer.length - 1] + 1]?.voice) layer.push(layer[layer.length - 1] + 1);  // the stave and its voices share one height
     const steps = isTab(stave) ? [] : layer.flatMap(li => { const ls = state.staves[li], lc = clefsOf(ls); return ls.items.flatMap((it, i) => it.kind === 'note' && !it.xs ? pitchesOf(it).map(p => pitchToStep(lc[i], p)) : []); });
     const low = layer.some(li => (state.staves[li].marks || []).some(m => m.d === 'ped' || m.d === 'pedline')) ? 95 : 45;
-    const nameRoom = noteNames && !isTab(stave) ? 14 * Math.max(1, ...layer.flatMap(li => state.staves[li].items.map(it => it.kind === 'note' ? pitchesOf(it).length : 0))) : 0;  // pedal marks sit below the lowest stems and beams
+    const nameRoom = noteNames ? 14 * Math.max(1, ...layer.flatMap(li => state.staves[li].items.map(it => it.kind === 'note' ? pitchesOf(it).length : 0))) : 0;  // pedal marks sit below the lowest stems and beams
     const y0 = Math.min(0, Math.floor(yOf(Math.min(0, ...steps)) - 45)), V = { y0: y0 - (hasVoices(baseOf(si)) ? nameRoom : 0), h: Math.max(H, Math.ceil(yOf(Math.max(8, ...steps)) + low + nameRoom)) - y0 + (hasVoices(baseOf(si)) ? nameRoom : 0) };
     // on a drum stave, the cymbal and hi-hat places take X heads
     const xHeads = isPercStave(stave) ? new Set(Object.values(DRUM_KIT).filter(d => /hat|crash|ride/i.test(d.name)).map(d => pitchToStep(stave.clef, d.p))) : null;
@@ -1746,11 +1746,15 @@ function render() {
         });
         else if (!simileRests.has(ii)) drawSymbol(g, it.kind, it.dur, x, it.kind === 'rest' ? 4 : steps, it.dot, beamedIdx.has(ii), xHeads, it.stem || E.vStem);  // a simile bar shows only its sign
         // note names: under each note; with two voices, voice 1's go above and voice 2's below, highest first, with the accidental it sounds with
-        if (noteNames && it.kind === 'note' && !tab && !isPercStave(stave) && stave.lines !== 1 && it.dur !== 'measure') {
-          const wm = namesMidis || (namesMidis = writtenMidis(stave)), n = E.note(ii);
-          const names = pitchesOf(it).map((p, k) => { const l = ((p % 7) + 7) % 7, a = (wm[ii]?.[k] ?? 0) - (12 * (Math.floor(p / 7) + 1) + SEMIS[l]);
+        if (noteNames && it.kind === 'note' && it.dur !== 'measure') {
+          const wm = namesMidis || (namesMidis = writtenMidis(stave)), n = E.note(ii), perc = isPercStave(stave);
+          const open = stave.marks.some(m => m.a === it.id && m.t === 'o');
+          // a drum stave names the part of the kit; a tab names the note each fret plays
+          const names = perc ? pitchesOf(it).map(p => { const d = Object.values(DRUM_KIT).filter(d => d.p === p); return { p, l: (d.find(d => !!d.open === open) || d[0])?.name || pitchName(p), a: '', o: '' }; }).sort((a, b) => b.p - a.p)
+            : tab ? (wm[ii] || []).map(m => ({ p: m, l: NOTE_NAMES[((m % 12) + 12) % 12][0], a: NOTE_NAMES[((m % 12) + 12) % 12][1] ? '\u266F' : '', o: Math.floor(m / 12) - 1 })).sort((a, b) => b.p - a.p)
+            : pitchesOf(it).map((p, k) => { const l = ((p % 7) + 7) % 7, a = (wm[ii]?.[k] ?? 0) - (12 * (Math.floor(p / 7) + 1) + SEMIS[l]);
             return { p, l: 'CDEFGAB'[l], a: { 2: '\u{1D12A}', 1: '\u266F', '-1': '\u266D', '-2': '\u{1D12B}' }[a] || '', o: Math.floor(p / 7) }; }).sort((a, b) => b.p - a.p);
-          const up = hasVoices(si), y0 = up ? Math.min(yOf(0), n.top) - 8 - (names.length - 1) * 12 : Math.max(yOf(8), n.bot) + 16;
+          const up = hasVoices(si), y0 = up ? Math.min(yOf(0), n.top) - 8 - (names.length - 1) * 12 : Math.max(tab ? tabY(tuningOf(stave).length) : yOf(8), n.bot) + 16;
           names.forEach((nm, k) => { const t = el('text', { x, y: y0 + k * 12, 'font-family': 'Inter, sans-serif', 'font-size': 10.5, 'font-weight': 600, 'text-anchor': 'middle', fill: 'var(--muted)', class: 'nname' }, g); t.textContent = nm.l;
             if (nm.a) el('tspan', { 'font-family': 'Noto Music', 'font-size': 12 }, t).textContent = nm.a;
             el('tspan', {}, t).textContent = nm.o; });
