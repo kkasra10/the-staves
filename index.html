@@ -322,6 +322,7 @@
   </div>
   <div class="seg">
     <button class="btn" id="voice2" aria-pressed="false" title="Write into voice 2 (stems down) of staves that have one (V)">Voice 2</button>
+    <button class="btn" id="noteNamesBtn" aria-pressed="false" title="Show the name of every note under it (N)">A·B·C</button>
     <button class="btn" id="merge" aria-pressed="false" title="Show the staves as one clean score, without their settings rows">⧉ Merge</button>
     <button class="btn" id="liveToggle" aria-pressed="false" title="Write the score as Staves code; the staves update as you type">✎ Live code</button>
     <button class="btn" id="instToggle" aria-pressed="false" title="Play a piano, guitar, violin or drum kit; what you play is written on a stave">♪ Instruments</button>
@@ -1692,8 +1693,9 @@ function render() {
     const clefs = clefsOf(stave), layer = [baseOf(si)];
     while (state.staves[layer[layer.length - 1] + 1]?.voice) layer.push(layer[layer.length - 1] + 1);  // the stave and its voices share one height
     const steps = isTab(stave) ? [] : layer.flatMap(li => { const ls = state.staves[li], lc = clefsOf(ls); return ls.items.flatMap((it, i) => it.kind === 'note' && !it.xs ? pitchesOf(it).map(p => pitchToStep(lc[i], p)) : []); });
-    const low = layer.some(li => (state.staves[li].marks || []).some(m => m.d === 'ped' || m.d === 'pedline')) ? 95 : 45;  // pedal marks sit below the lowest stems and beams
-    const y0 = Math.min(0, Math.floor(yOf(Math.min(0, ...steps)) - 45)), V = { y0, h: Math.max(H, Math.ceil(yOf(Math.max(8, ...steps)) + low)) - y0 };
+    const low = layer.some(li => (state.staves[li].marks || []).some(m => m.d === 'ped' || m.d === 'pedline')) ? 95 : 45;
+    const nameRoom = noteNames && !isTab(stave) ? 14 * Math.max(1, ...layer.flatMap(li => state.staves[li].items.map(it => it.kind === 'note' ? pitchesOf(it).length : 0))) : 0;  // pedal marks sit below the lowest stems and beams
+    const y0 = Math.min(0, Math.floor(yOf(Math.min(0, ...steps)) - 45)), V = { y0: y0 - (hasVoices(baseOf(si)) ? nameRoom : 0), h: Math.max(H, Math.ceil(yOf(Math.max(8, ...steps)) + low + nameRoom)) - y0 + (hasVoices(baseOf(si)) ? nameRoom : 0) };
     // on a drum stave, the cymbal and hi-hat places take X heads
     const xHeads = isPercStave(stave) ? new Set(Object.values(DRUM_KIT).filter(d => /hat|crash|ride/i.test(d.name)).map(d => pitchToStep(stave.clef, d.p))) : null;
     const L = Ls[si], clefGs = [], idOf = new Map(stave.items.map((it, i) => [it.id, i]));
@@ -1721,6 +1723,7 @@ function render() {
       const [a, b] = simileSpan(m, E);
       stave.items.forEach((it, i) => { if (it.kind === 'rest' && L.items[i].x > E.barXs[a] && L.items[i].x < E.barXs[b + 1]) simileRests.add(i); });
     }
+    let namesMidis = null;
     Wins[si].forEach((win, k) => {
       const svg = el('svg', { viewBox: `${win.s} ${V.y0} ${win.e - win.s} ${V.h}`, width: (win.e - win.s) * win.f, height: V.h * win.f, class: 'stave' + (stave.voice ? ' voice2' : '') + (tool.kind === 'erase' ? ' erasing' : ''), 'data-si': si });
       if (!stave.voice) drawStave(svg, stave, si, L, win);  // a voice uses its base stave's lines, clef and barlines
@@ -1742,6 +1745,16 @@ function render() {
           txt(g, x, tabY(s) + 4.5, String(f), { size: 13, italic: false, font: 'Inter, sans-serif' });
         });
         else if (!simileRests.has(ii)) drawSymbol(g, it.kind, it.dur, x, it.kind === 'rest' ? 4 : steps, it.dot, beamedIdx.has(ii), xHeads, it.stem || E.vStem);  // a simile bar shows only its sign
+        // note names: under each note; with two voices, voice 1's go above and voice 2's below, highest first, with the accidental it sounds with
+        if (noteNames && it.kind === 'note' && !tab && !isPercStave(stave) && stave.lines !== 1 && it.dur !== 'measure') {
+          const wm = namesMidis || (namesMidis = writtenMidis(stave)), n = E.note(ii);
+          const names = pitchesOf(it).map((p, k) => { const l = ((p % 7) + 7) % 7, a = (wm[ii]?.[k] ?? 0) - (12 * (Math.floor(p / 7) + 1) + SEMIS[l]);
+            return { p, l: 'CDEFGAB'[l], a: { 2: '\u{1D12A}', 1: '\u266F', '-1': '\u266D', '-2': '\u{1D12B}' }[a] || '', o: Math.floor(p / 7) }; }).sort((a, b) => b.p - a.p);
+          const up = hasVoices(si), y0 = up ? Math.min(yOf(0), n.top) - 8 - (names.length - 1) * 12 : Math.max(yOf(8), n.bot) + 16;
+          names.forEach((nm, k) => { const t = el('text', { x, y: y0 + k * 12, 'font-family': 'Inter, sans-serif', 'font-size': 10.5, 'font-weight': 600, 'text-anchor': 'middle', fill: 'var(--muted)', class: 'nname' }, g); t.textContent = nm.l;
+            if (nm.a) el('tspan', { 'font-family': 'Noto Music', 'font-size': 12 }, t).textContent = nm.a;
+            el('tspan', {}, t).textContent = nm.o; });
+        }
         const ys = tab && it.kind === 'note' ? [E.note(ii).top, E.note(ii).bot] : it.kind === 'rest' ? [yOf(1), yOf(7)] : [yOf(Math.min(...steps)) - 8, yOf(Math.max(...steps)) + 8];
         el('rect', { x: x - (it.dur === 'measure' ? 36 : 13), y: ys[0], width: it.dur === 'measure' ? 72 : 26, height: ys[1] - ys[0], fill: 'transparent' }, g);
         g.addEventListener('pointerenter', () => tool.kind === 'erase' && g.classList.add('hot'));
@@ -2526,6 +2539,11 @@ document.getElementById('soundAll').onchange = e => {
 };
 // Merge: show the staves as one clean score, without their settings rows (they stay separate staves and play as before;
 // brackets, braces and repeats are untouched). Press again to bring the settings back. Remembered on this device.
+let noteNames = false;
+try { noteNames = localStorage.getItem('the-staves-notenames') === '1'; } catch {}
+function setNoteNames(on) { noteNames = on; document.getElementById('noteNamesBtn').setAttribute('aria-pressed', on); try { localStorage.setItem('the-staves-notenames', on ? '1' : '0'); } catch {} render(); }
+document.getElementById('noteNamesBtn').setAttribute('aria-pressed', noteNames);
+document.getElementById('noteNamesBtn').onclick = () => setNoteNames(!noteNames);
 let voice2 = false;
 function setVoice2(on) { voice2 = on; document.body.classList.toggle('v2edit', on); const b = document.getElementById('voice2'); b.setAttribute('aria-pressed', on); b.classList.toggle('on', on); }
 document.getElementById('voice2').onclick = () => { setVoice2(!voice2); toast(voice2 ? 'Writing into voice 2: tap a stave that has one.' : 'Writing into voice 1.'); };
@@ -2578,6 +2596,7 @@ document.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'c') toggleChord();
   if (e.key.toLowerCase() === 'b') startBeam();
   if (e.key.toLowerCase() === 'h' && !e.metaKey && !e.ctrlKey && sel) toggleHide();
+  if (e.key.toLowerCase() === 'n' && !e.metaKey && !e.ctrlKey && !e.altKey) setNoteNames(!noteNames);
   if (e.key.toLowerCase() === 'v' && !e.metaKey && !e.ctrlKey) document.getElementById('voice2').click();
   if (e.key.toLowerCase() === 'x' && !e.metaKey && !e.ctrlKey) flipStem();
   if (e.key.toLowerCase() === 'e') document.getElementById('eraser').click();
